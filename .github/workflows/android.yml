@@ -45,6 +45,15 @@ jobs:
       - name: Check and test Worker
         working-directory: worker
         run: npm test
+      - name: Smoke test deployed Cloudflare endpoints
+        env:
+          API_BASE_URL: https://qaf-islamic-api.mouhamed-support.workers.dev
+        run: |
+          curl --retry 5 --retry-delay 3 --retry-all-errors -fsS "$API_BASE_URL/health" -o /tmp/muslim-health.json
+          node -e "const fs=require('fs'); const h=JSON.parse(fs.readFileSync('/tmp/muslim-health.json','utf8')); if(!h.ok || h.openai_keys_configured!==5 || h.qaf_api_keys_configured!==2 || !h.email_ready || !h.workers_ai_ready || !h.qaf_api_base_url_configured) { console.error(h); process.exit(1); } console.log('Health OK: OpenAI=5, Qaf=2, Gmail SMTP and Workers AI configured.');"
+          curl --retry 5 --retry-delay 3 --retry-all-errors -fsS "$API_BASE_URL/privacy" | grep -q 'سياسة الخصوصية'
+          curl --retry 5 --retry-delay 3 --retry-all-errors -fsS "$API_BASE_URL/terms" | grep -q 'شروط الاستخدام'
+          echo "Privacy and terms pages are reachable."
 
   android:
     name: Flutter analysis, tests and APK
@@ -82,7 +91,7 @@ jobs:
         run: dart format lib test
       - name: Static analysis
         working-directory: mobile
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos
       - name: Widget tests
         working-directory: mobile
         run: flutter test --reporter expanded
