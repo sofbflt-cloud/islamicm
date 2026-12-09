@@ -1,0 +1,179 @@
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { webcrypto } from 'node:crypto';
+
+const sourcePath = new URL('../src.js', import.meta.url);
+let source = await readFile(sourcePath, 'utf8');
+source = source.replace("import { DurableObject } from 'cloudflare:workers';", `class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }`);
+source = source.replace("import { connect } from 'cloudflare:sockets';", `function connect() { throw new Error('SMTP is not part of this smoke test'); }`);
+source = source.replace('export class QafAuth', 'class QafAuth').replace('export class QafUserData', 'class QafUserData').replace('export default {', 'const __worker = {');
+
+const context = {
+  console,
+  crypto: webcrypto,
+  TextEncoder,
+  TextDecoder,
+  URL,
+  Request,
+  Response,
+  Headers,
+  Uint8Array,
+  Uint32Array,
+  Date,
+  Math,
+  JSON,
+  RegExp,
+  Set,
+  String,
+  Number,
+  Boolean,
+  Array,
+  Object,
+  Error,
+  btoa,
+  atob,
+  fetch: (...args) => globalThis.fetch(...args),
+};
+vm.createContext(context);
+vm.runInContext(`${source}\nglobalThis.__workerForTest = __worker;`, context, { timeout: 5000 });
+const worker = context.__workerForTest;
+
+async function request(path, options = {}, env = {}) {
+  return worker.fetch(new Request(`https://worker.test${path}`, options), env);
+}
+
+test('health route exposes capability counts but never secret values', async () => {
+  const response = await request('/health', {}, { AI: {} });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.storage, 'sqlite-durable-objects');
+  assert.equal(body.openai_keys_configured, 0);
+  assert.equal(body.email_ready, false);
+  assert.equal(body.image_analysis, true);
+  assert.equal(JSON.stringify(body).includes('SMTP_APP_PASSWORD'), false);
+});
+
+test('privacy and terms documents are published as HTML', async () => {
+  const privacy = await request('/privacy');
+  const terms = await request('/terms');
+  assert.equal(privacy.status, 200);
+  assert.equal(terms.status, 200);
+  assert.match(await privacy.text(), /سياسة الخصوصية/);
+  assert.match(await terms.text(), /شروط الاستخدام/);
+});
+
+test('invite page renders a normalized referral code', async () => {
+  const response = await request('/invite/abcdef');
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /ABCDEF/);
+});
+
+test('API refuses protected routing when mandatory backend bindings are absent', async () => {
+  const response = await request('/api/unknown');
+  assert.equal(response.status, 503);
+  const body = await response.json();
+  assert.equal(body.ok, false);
+  assert.equal(body.error.code, 'SERVER_NOT_CONFIGURED');
+});
+
+
+test('history deletion endpoint requires an authenticated session', async () => {
+  const response = await request('/api/history', { method: 'DELETE' }, {
+    AUTH: { getByName: () => ({ authenticate: async () => null }) },
+    USER_DATA: { getByName: () => ({}) },
+    JWT_SECRET: 'test-only-secret'
+  });
+  assert.equal(response.status, 401);
+  const body = await response.json();
+  assert.equal(body.error.code, 'UNAUTHORIZED');
+});
+
+test('Cloudflare AI fallback converts uploaded image content to the Workers AI image_url shape', async () => {
+  let captured;
+  const result = await context.callWorkersAi({
+    AI: {
+      run: async (model, options) => {
+        captured = { model, options };
+        return { response: 'تم تحليل الصورة.' };
+      }
+    }
+  }, [
+    { role: 'user', content: [
+      { type: 'input_text', text: 'حلل هذه الصورة' },
+      { type: 'input_image', image_url: 'data:image/jpeg;base64,AA==', detail: 'auto' }
+    ] }
+  ], 'تعليمات المساعد');
+  assert.equal(captured.model, '@cf/qwen/qwen3.8-27b');
+  const userContent = captured.options.messages[1].content;
+  assert.equal(userContent[0].type, 'text');
+  assert.equal(userContent[1].type, 'image_url');
+  assert.equal(userContent[1].image_url.url, 'data:image/jpeg;base64,AA==');
+  assert.equal(result.text, 'تم تحليل الصورة.');
+});
+
+
+test('Qaf official search mode accepts the earlier api alias and validates its host', async () => {
+  assert.equal(context.qafEndpoint({ QAF_API_BASE_URL: 'https://api.qaf.ai/v1', QAF_API_MODE: 'api' }).mode, 'search');
+  assert.equal(context.qafEndpoint({ QAF_API_BASE_URL: 'https://example.com/v1', QAF_API_MODE: 'api' }), null);
+  assert.equal(context.qafEndpoint({ QAF_API_BASE_URL: 'https://api.qaf.ai/v1', QAF_API_MODE: 'responses' }), null);
+});
+
+test('Qaf retrieval searches Arabic passages and sends them to the model as grounded context', async () => {
+  let requestedUrl = '';
+  let requestedOptions;
+  const previousFetch = context.fetch;
+  context.fetch = async (url, options) => {
+    requestedUrl = String(url);
+    requestedOptions = options;
+    return new Response(JSON.stringify({ results: [{
+      id: 'd9335f69-e54b-59ae-a78c-50db734b8d50',
+      title: 'رياض الصالحين — باب الصبر',
+      url: 'https://qaf.ai/passages/d9335f69-e54b-59ae-a78c-50db734b8d50',
+      text: 'إنما الصبر عند الصدمة الأولى.'
+    }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  let capturedMessages;
+  const env = {
+    QAF_API_KEY_1: 'qaf_sk_test_key_0000000000',
+    QAF_API_BASE_URL: 'https://api.qaf.ai/v1',
+    QAF_API_MODE: 'api',
+    AI: { run: async (_model, options) => {
+      capturedMessages = options.messages;
+      return { response: 'ورد في المصدر أن الصبر عند الصدمة الأولى.' };
+    } }
+  };
+  try {
+    const result = await context.generateAnswer(env, [{ role: 'user', content: [{ type: 'input_text', text: 'ما معنى الصبر في الحديث؟' }] }], 'تعليمات المساعد', {});
+    assert.equal(requestedUrl, 'https://api.qaf.ai/v1/search');
+    assert.equal(requestedOptions.method, 'POST');
+    assert.equal(requestedOptions.headers.authorization, 'Bearer qaf_sk_test_key_0000000000');
+    assert.deepEqual(JSON.parse(requestedOptions.body), { query: 'ما معنى الصبر في الحديث؟', limit: 5, locale: 'ar' });
+    assert.match(capturedMessages[0].content, /إنما الصبر عند الصدمة الأولى/);
+    assert.equal(result.sources.length, 1);
+    assert.equal(result.sources[0].title, 'رياض الصالحين — باب الصبر');
+    assert.equal(result.sources[0].provider, 'Qaf');
+    assert.equal(result.qaf_search_status, 'ok');
+  } finally {
+    context.fetch = previousFetch;
+  }
+});
+
+test('Qaf rate limiting does not retry another API key from the same account', async () => {
+  let calls = 0;
+  const previousFetch = context.fetch;
+  context.fetch = async () => { calls += 1; return new Response('{}', { status: 429 }); };
+  try {
+    const result = await context.searchQafPassages({
+      QAF_API_KEY_1: 'qaf_sk_test_key_0000000000',
+      QAF_API_KEY_2: 'qaf_sk_test_key_1111111111',
+      QAF_API_BASE_URL: 'https://api.qaf.ai/v1', QAF_API_MODE: 'search'
+    }, [{ role: 'user', content: 'ما حكم الصلاة؟' }]);
+    assert.equal(result.status, 'rate_limited');
+    assert.equal(calls, 1);
+  } finally {
+    context.fetch = previousFetch;
+  }
+});

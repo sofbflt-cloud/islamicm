@@ -1,0 +1,10 @@
+{
+  "name": "muslim-islamic-ai-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node --check src.js",
+    "test:smoke": "node --test tests/smoke.test.mjs",
+    "test": "npm run check && npm run test:smoke"
+  }
+}

@@ -1,0 +1,51 @@
+# Cloudflare Worker — مسلم | م
+
+## Published worker
+
+`qaf-islamic-api` — `https://qaf-islamic-api.mouhamed-support.workers.dev`
+
+## Required bindings
+
+- `AI`: Cloudflare Workers AI (fallback model: `@cf/qwen/qwen3.8-27b`, text + vision).
+- `AUTH`: Durable Object namespace → `QafAuth` (SQLite storage).
+- `USER_DATA`: Durable Object namespace → `QafUserData` (SQLite storage).
+
+## Secrets
+
+- `JWT_SECRET` — HMAC signing secret for app sessions and OTP hashing.
+- `SMTP_USER` — Gmail account used as SMTP sender.
+- `SMTP_APP_PASSWORD` — Google App Password, not the account password.
+- `OPENAI_API_KEY_1` … `OPENAI_API_KEY_5` — optional pool of OpenAI API keys.
+- `QAF_API_KEY_1`, `QAF_API_KEY_2` — used by the server to retrieve passages from the official Qaf API v1.
+
+## Optional text variables
+
+- `OPENAI_MODEL` (default `gpt-5.4-mini`).
+- `CLOUDFLARE_AI_MODEL` (default `@cf/qwen/qwen3.8-27b`, supports image input).
+- `QAF_API_BASE_URL` — `https://api.qaf.ai/v1` (the official Qaf API base URL).
+- `QAF_API_MODE` — `search` or `api`; `api` is accepted as a backward-compatible alias for the Qaf search endpoint.
+
+Qaf is a retrieval service, not an OpenAI-compatible chat model. The Worker sends Islamic questions to `POST /search`, injects the returned Arabic passages into the model context, and returns Qaf passage links as citations. Chat generation remains on OpenAI Responses API or Cloudflare Workers AI.
+
+## Data model
+
+`QafAuth` holds usernames, email addresses, PBKDF2 password hashes and salts, email OTP hashes, login-attempt lockouts, and revocable JWT-backed sessions. `QafUserData` is routed by authenticated user ID and stores that user's preferences, conversations, messages, citations, and feedback. Images are sent to a configured AI provider for analysis but are not stored as image files in this database.
+
+## API routes
+
+- `GET /health`
+- `GET /privacy`, `GET /terms`, `GET /about`
+- `GET /invite/:code`
+- `POST /api/auth/register`, `/verify`, `/login`, `/resend`, `/forgot`, `/reset`
+- `POST /api/auth/logout`, `DELETE /api/auth/account`
+- `GET /api/me`, `/api/config`, `/api/sources`
+- `PATCH /api/preferences`
+- `POST /api/chat`
+- `GET /api/conversations`, `GET|DELETE /api/conversations/:uuid`, `DELETE /api/history`
+- `POST /api/feedback`
+
+## Deployment notes
+
+The worker was deployed using the Cloudflare account connection. Re-deployment must preserve the existing Durable Object namespaces/classes and `secret_text` bindings. Do not add a new D1 database: the account was already at its D1 database quota, and existing databases belong to other projects. For the deployment API, keep the current class names `QafAuth` and `QafUserData` and the existing migration tag `v1`.
+
+Never commit `.dev.vars`, credentials, API keys, OTP codes, or session tokens.

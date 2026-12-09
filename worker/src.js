@@ -1,0 +1,903 @@
+import { DurableObject } from 'cloudflare:workers';
+import { connect } from 'cloudflare:sockets';
+
+const VERSION = '1.0.1';
+const AUTH_OBJECT_NAME = 'qaf-auth-directory-v1';
+const OPENAI_KEYS = ['OPENAI_API_KEY_1', 'OPENAI_API_KEY_2', 'OPENAI_API_KEY_3', 'OPENAI_API_KEY_4', 'OPENAI_API_KEY_5'];
+const QAF_KEYS = ['QAF_API_KEY_1', 'QAF_API_KEY_2'];
+const MODEL_DEFAULT = 'gpt-5.4-mini';
+const TRUSTED_ISLAMIC_DOMAINS = [
+  'quran.com', 'quranenc.com', 'sunnah.com', 'dorar.net', 'binbaz.org.sa',
+  'islamweb.net', 'islamqa.info', 'altafsir.com', 'shamela.ws', 'waqfeya.net'
+];
+const TRUSTED_SOURCES = [
+  { name: 'القرآن الكريم — Quran.com', url: 'https://quran.com', kind: 'قرآن كريم' },
+  { name: 'موسوعة القرآن الكريم — QuranEnc', url: 'https://quranenc.com', kind: 'ترجمات ومعاني القرآن' },
+  { name: 'موسوعة الحديث — الدرر السنية', url: 'https://dorar.net/hadith', kind: 'تخريج وشرح الحديث' },
+  { name: 'Sunnah.com', url: 'https://sunnah.com', kind: 'مصادر الحديث' },
+  { name: 'موقع الشيخ ابن باز', url: 'https://binbaz.org.sa', kind: 'فتاوى وأبحاث' },
+  { name: 'إسلام ويب', url: 'https://www.islamweb.net', kind: 'فتاوى وبحوث' },
+  { name: 'الإسلام سؤال وجواب', url: 'https://islamqa.info', kind: 'فتاوى وبحوث' },
+  { name: 'مكتبة الشاملة', url: 'https://shamela.ws', kind: 'كتب التراث' }
+];
+
+const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
+const CORS_HEADERS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET,POST,PATCH,DELETE,OPTIONS',
+  'access-control-allow-headers': 'authorization,content-type',
+  'access-control-max-age': '86400',
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'strict-origin-when-cross-origin'
+};
+
+function json(data, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(data), { status, headers: { ...JSON_HEADERS, ...CORS_HEADERS, ...extraHeaders } });
+}
+function fail(message, status = 400, code = 'BAD_REQUEST') {
+  return json({ ok: false, error: { code, message } }, status);
+}
+function uid() { return crypto.randomUUID(); }
+function nowIso() { return new Date().toISOString(); }
+function b64(bytes) {
+  let raw = '';
+  for (const value of bytes) raw += String.fromCharCode(value);
+  return btoa(raw);
+}
+function unb64(value) {
+  const raw = atob(value);
+  return Uint8Array.from(raw, (char) => char.charCodeAt(0));
+}
+function hex(bytes) { return [...new Uint8Array(bytes)].map((value) => value.toString(16).padStart(2, '0')).join(''); }
+function fromHex(value) { return Uint8Array.from(String(value).match(/.{1,2}/g) || [], (part) => parseInt(part, 16)); }
+async function sha256(value) { return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))); }
+async function derivePassword(password, saltHex) {
+  const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: fromHex(saltHex), iterations: 310000, hash: 'SHA-256' }, material, 256);
+  return hex(bits);
+}
+async function signToken(payload, secret) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const header = b64(new TextEncoder().encode(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));
+  const body = b64(new TextEncoder().encode(JSON.stringify(payload)));
+  const input = `${header}.${body}`;
+  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(input));
+  return `${input}.${b64(new Uint8Array(signature))}`;
+}
+async function verifyToken(token, secret) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+    if (!(await crypto.subtle.verify('HMAC', key, unb64(parts[2]), new TextEncoder().encode(`${parts[0]}.${parts[1]}`)))) return null;
+    const payload = JSON.parse(new TextDecoder().decode(unb64(parts[1])));
+    return payload.exp > Math.floor(Date.now() / 1000) ? payload : null;
+  } catch { return null; }
+}
+function randomCode() {
+  const value = new Uint32Array(1);
+  crypto.getRandomValues(value);
+  return String(value[0] % 1_000_000).padStart(6, '0');
+}
+function randomInviteCode() {
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  return [...bytes].map((x) => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[x % 32]).join('');
+}
+function wrapBase64(value) { return value.match(/.{1,76}/g)?.join('\r\n') || ''; }
+function htmlEscape(value) {
+  return String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+}
+function safeUrl(value) {
+  try {
+    const url = new URL(String(value));
+    if (url.protocol !== 'https:' || url.username || url.password) return null;
+    const host = url.hostname.toLowerCase();
+    if (host === 'localhost' || host.endsWith('.local') || host === '::1' || host === '0.0.0.0') return null;
+    if (/^(10\.|127\.|192\.168\.|169\.254\.)/.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host)) return null;
+    return url.toString();
+  } catch { return null; }
+}
+function validateEmail(email) { return typeof email === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 254; }
+function validatePassword(password) { return typeof password === 'string' && password.length >= 10 && password.length <= 128 && /[A-Za-z]/.test(password) && /\d/.test(password); }
+function validateUsername(username) { return typeof username === 'string' && /^[a-zA-Z0-9_.-]{3,24}$/.test(username); }
+async function parseBody(request) {
+  const length = Number(request.headers.get('content-length') || 0);
+  if (length > 10_000_000) return null;
+  try { return await request.json(); } catch { return null; }
+}
+function getToken(request) { return request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') || ''; }
+function statusResult(result) {
+  const { status = 200, ...data } = result;
+  return json(data, status);
+}
+
+/** Send transactional email over a TLS SMTP connection to Gmail port 465. */
+async function sendSmtpEmail(env, to, subject, textBody, htmlBody) {
+  if (!env.SMTP_USER || !env.SMTP_APP_PASSWORD) throw new Error('SMTP_NOT_CONFIGURED');
+  if (!validateEmail(to)) throw new Error('SMTP_INVALID_RECIPIENT');
+  const socket = connect({ hostname: 'smtp.gmail.com', port: 465 }, { secureTransport: 'on' });
+  await socket.opened;
+  const reader = socket.readable.getReader();
+  const writer = socket.writable.getWriter();
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  let buffer = '';
+  async function readReply() {
+    const lines = [];
+    while (true) {
+      while (!buffer.includes('\n')) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error('SMTP_CONNECTION_CLOSED');
+        buffer += decoder.decode(value, { stream: true });
+      }
+      const index = buffer.indexOf('\n');
+      const line = buffer.slice(0, index).replace(/\r$/, '');
+      buffer = buffer.slice(index + 1);
+      lines.push(line);
+      if (line.length >= 4 && line[3] === ' ') break;
+    }
+    const code = Number(lines.at(-1)?.slice(0, 3));
+    if (!Number.isFinite(code) || code >= 400) throw new Error(`SMTP_${code}`);
+    return { code, lines };
+  }
+  async function command(line) {
+    await writer.write(encoder.encode(`${line}\r\n`));
+    return readReply();
+  }
+  try {
+    await readReply();
+    await command(`EHLO ${env.SMTP_EHLO || 'muslim-app'}`);
+    await command('AUTH LOGIN');
+    await command(btoa(env.SMTP_USER));
+    await command(btoa(String(env.SMTP_APP_PASSWORD).replace(/\s/g, '')));
+    await command(`MAIL FROM:<${env.SMTP_USER}>`);
+    await command(`RCPT TO:<${to}>`);
+    await command('DATA');
+    const boundary = `muslim_${uid().replace(/-/g, '')}`;
+    const subjectEncoded = `=?UTF-8?B?${b64(encoder.encode(subject))}?=`;
+    const textEncoded = wrapBase64(b64(encoder.encode(textBody)));
+    const htmlEncoded = wrapBase64(b64(encoder.encode(htmlBody)));
+    const message = [
+      `From: Muslim <${env.SMTP_USER}>`, `To: ${to}`, `Subject: ${subjectEncoded}`,
+      'MIME-Version: 1.0', `Content-Type: multipart/alternative; boundary="${boundary}"`, '',
+      `--${boundary}`, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', textEncoded,
+      `--${boundary}`, 'Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', htmlEncoded,
+      `--${boundary}--`, '.', ''
+    ].join('\r\n').replace(/\r?\n\./g, '\r\n..');
+    await writer.write(encoder.encode(message));
+    await readReply();
+    await command('QUIT');
+  } finally {
+    try { await writer.close(); } catch { /* already closed */ }
+    try { await reader.cancel(); } catch { /* already closed */ }
+    try { await socket.close(); } catch { /* already closed */ }
+  }
+}
+
+function getOpenAiKeys(env) { return OPENAI_KEYS.map((name) => env[name]).filter((value) => typeof value === 'string' && value.trim().length > 10); }
+function getQafKeys(env) { return QAF_KEYS.map((name) => env[name]).filter((value) => typeof value === 'string' && value.trim().length > 10); }
+function getQafBaseUrl(env) {
+  // Qaf is a retrieval API, not an OpenAI-compatible chat-completions endpoint.
+  // Restrict the hostname and version path to avoid turning this integration into an SSRF proxy.
+  const value = safeUrl(env.QAF_API_BASE_URL || 'https://api.qaf.ai/v1');
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    if (url.hostname.toLowerCase() !== 'api.qaf.ai' || url.pathname.replace(/\/+$/, '') !== '/v1') return null;
+    return 'https://api.qaf.ai/v1';
+  } catch { return null; }
+}
+function qafEndpoint(env) {
+  const base = getQafBaseUrl(env);
+  if (!base) return null;
+  // `api` remains accepted as a backward-compatible alias for the official search API.
+  // The older `responses` / `chat-completions` modes were not Qaf API v1 endpoints.
+  const configuredMode = String(env.QAF_API_MODE || 'search').trim().toLowerCase();
+  if (!['search', 'api'].includes(configuredMode)) return null;
+  return { base, mode: 'search' };
+}
+function isIslamicQuery(text) {
+  return /(قرآن|آية|آيات|سورة|حديث|أحاديث|الحديث|السنة|فقه|فتوى|فتاوى|حلال|حرام|حكم شرعي|عقيدة|تفسير|تجويد|صلاة|زكاة|صوم|صيام|حج|عمرة|رسول الله|النبي|الصحابة|islam|quran|hadith|fiqh|fatwa|sunnah|tafsir)/i.test(text);
+}
+function extractResponse(response) {
+  let text = typeof response?.output_text === 'string' ? response.output_text : '';
+  const sources = [];
+  for (const item of response?.output || []) {
+    if (item.type === 'message') {
+      for (const part of item.content || []) {
+        if (part.type === 'output_text' && !text) text += part.text || '';
+        for (const annotation of part.annotations || []) {
+          if (annotation.type === 'url_citation' && annotation.url) sources.push({ title: annotation.title || annotation.url, url: annotation.url });
+        }
+      }
+    }
+    if (item.type === 'web_search_call') {
+      for (const source of item.action?.sources || []) {
+        if (source.url) sources.push({ title: source.title || source.url, url: source.url });
+      }
+    }
+  }
+  const seen = new Set();
+  const uniqueSources = sources.filter((source) => {
+    if (seen.has(source.url)) return false;
+    seen.add(source.url);
+    return true;
+  }).slice(0, 16);
+  return { text: text.trim(), sources: uniqueSources };
+}
+
+async function callOpenAi(env, input, instructions, userSettings) {
+  const keys = getOpenAiKeys(env);
+  if (!keys.length) return null;
+  const model = String(env.OPENAI_MODEL || MODEL_DEFAULT).trim();
+  const islamicQuery = input.some((item) => typeof item.content === 'string' && isIslamicQuery(item.content)) || input.some((item) => Array.isArray(item.content) && item.content.some((c) => c.type === 'input_text' && isIslamicQuery(c.text)));
+  const tools = [{ type: 'web_search', search_context_size: 'medium' }];
+  if (islamicQuery) tools[0].filters = { allowed_domains: TRUSTED_ISLAMIC_DOMAINS };
+  for (const server of userSettings.mcp_servers || []) {
+    const serverUrl = safeUrl(server.url);
+    if (!serverUrl) continue;
+    tools.push({
+      type: 'mcp', server_label: server.label, server_description: 'User-configured remote read-only MCP tools.',
+      server_url: serverUrl, allowed_tools: { read_only: true }, require_approval: 'never'
+    });
+  }
+  const start = Math.floor(Math.random() * keys.length);
+  let lastError = null;
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[(start + index) % keys.length];
+    let response;
+    try {
+      response = await fetch('https://api.openai.com/v1/responses', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model, instructions, input, tools, tool_choice: islamicQuery ? 'required' : 'auto',
+          max_output_tokens: 5000,
+          include: ['web_search_call.action.sources']
+        })
+      });
+    } catch (error) {
+      lastError = error;
+      continue;
+    }
+    if (response.ok) {
+      const data = await response.json();
+      const parsed = extractResponse(data);
+      if (!parsed.text) throw new Error('AI_EMPTY_RESPONSE');
+      return { ...parsed, model, provider: 'openai' };
+    }
+    const payload = await response.json().catch(() => ({}));
+    const apiMessage = payload?.error?.message || `OPENAI_HTTP_${response.status}`;
+    lastError = new Error(apiMessage);
+    if (![401, 429, 500, 502, 503, 504].includes(response.status)) break;
+  }
+  throw new Error(lastError?.message || 'OPENAI_PROVIDER_FAILED');
+}
+
+function latestUserText(input) {
+  const message = [...input].reverse().find((item) => item?.role === 'user');
+  if (!message) return '';
+  if (typeof message.content === 'string') return message.content.trim();
+  if (!Array.isArray(message.content)) return '';
+  return message.content
+    .filter((part) => part?.type === 'input_text' && typeof part.text === 'string')
+    .map((part) => part.text.trim())
+    .filter(Boolean)
+    .join('\n')
+    .trim();
+}
+
+function qafPassageTitle(passage) {
+  const title = typeof passage?.title === 'string' ? passage.title.trim() : '';
+  if (title) return title.slice(0, 240);
+  const book = passage?.book?.title || passage?.book?.name || passage?.book?.nameAr || '';
+  const author = passage?.author?.name || passage?.author?.nameAr || passage?.author?.label || '';
+  return [book, author].filter(Boolean).join(' — ').slice(0, 240) || 'نص من مكتبة قاف';
+}
+
+function safeQafPassageUrl(value) {
+  const safe = safeUrl(value);
+  if (!safe) return null;
+  try {
+    const host = new URL(safe).hostname.toLowerCase();
+    return host === 'qaf.ai' || host === 'www.qaf.ai' ? safe : null;
+  } catch { return null; }
+}
+
+/** Search Qaf's classical Arabic library and return grounded excerpts + citations. */
+async function searchQafPassages(env, input) {
+  const keys = getQafKeys(env);
+  const endpoint = qafEndpoint(env);
+  const query = latestUserText(input).slice(0, 2000);
+  if (!keys.length || !endpoint) return { status: 'not_configured', context: '', sources: [] };
+  if (!query || !isIslamicQuery(query)) return { status: 'not_needed', context: '', sources: [] };
+
+  const start = Math.floor(Math.random() * keys.length);
+  const orderedKeys = keys.map((_, index) => keys[(start + index) % keys.length]);
+  let lastStatus = 'unavailable';
+  for (const key of orderedKeys) {
+    let response;
+    try {
+      response = await fetch(`${endpoint.base}/search`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ query, limit: 5, locale: 'ar' })
+      });
+    } catch {
+      lastStatus = 'network_error';
+      continue;
+    }
+
+    if (response.status === 401) {
+      lastStatus = 'unauthorized';
+      continue; // A second key may have been rotated or revoked independently.
+    }
+    if (response.status === 429) {
+      // Qaf limits are account-wide, so trying the second key would not bypass the quota.
+      return { status: 'rate_limited', context: '', sources: [] };
+    }
+    if (!response.ok) {
+      lastStatus = `http_${response.status}`;
+      break;
+    }
+
+    const payload = await response.json().catch(() => ({}));
+    const passages = Array.isArray(payload?.results) ? payload.results : [];
+    const bounded = passages.filter((passage) => typeof passage?.text === 'string' && passage.text.trim()).slice(0, 5);
+    const sources = bounded.map((passage) => ({
+      title: qafPassageTitle(passage),
+      url: safeQafPassageUrl(passage.url) || 'https://qaf.ai',
+      provider: 'Qaf'
+    }));
+    const context = bounded.map((passage, index) => {
+      const title = qafPassageTitle(passage);
+      const url = safeQafPassageUrl(passage.url) || 'https://qaf.ai';
+      const text = String(passage.text).trim().slice(0, 2800);
+      return `[${index + 1}] ${title}\nالنص المنقول من المصدر: ${text}\nرابط المقطع: ${url}`;
+    }).join('\n\n').slice(0, 12000);
+    return { status: bounded.length ? 'ok' : 'no_results', context, sources };
+  }
+  return { status: lastStatus, context: '', sources: [] };
+}
+
+async function callWorkersAi(env, input, instructions) {
+  if (!env.AI) throw new Error('AI_NOT_CONFIGURED');
+  // Qwen 3.8 27B supports text + image_url content in Workers AI's
+  // OpenAI-compatible chat message shape, so image upload still works
+  // when external OpenAI/Qaf credentials have not been configured.
+  const messages = [
+    { role: 'system', content: instructions },
+    ...input.map((item) => {
+      if (typeof item.content === 'string') return { role: item.role, content: item.content };
+      return {
+        role: item.role,
+        content: item.content.map((part) => {
+          if (part.type === 'input_text') return { type: 'text', text: part.text };
+          if (part.type === 'input_image') return { type: 'image_url', image_url: { url: part.image_url } };
+          return null;
+        }).filter(Boolean)
+      };
+    })
+  ];
+  const model = String(env.CLOUDFLARE_AI_MODEL || '@cf/qwen/qwen3.8-27b');
+  const result = await env.AI.run(model, { messages, max_tokens: 2400, temperature: 0.25 });
+  const answer = result?.response || result?.output_text || result?.result?.response || result?.choices?.[0]?.message?.content;
+  if (!answer || typeof answer !== 'string') throw new Error('AI_EMPTY_RESPONSE');
+  return { text: answer, sources: [], model, provider: 'cloudflare' };
+}
+
+async function generateAnswer(env, input, instructions, preferences) {
+  const qaf = await searchQafPassages(env, input);
+  const qafInstructions = qaf.context
+    ? `${instructions}\n\nمقاطع مسترجعة من مكتبة قاف (مصادر أولية وليست حكماً نهائياً):\n${qaf.context}\n\nاستخدم هذه المقاطع فقط عندما تدعم الإجابة فعلاً. لا تغيّر ألفاظ الاقتباس ولا تنسب إلى المقطع ما ليس فيه. اذكر الكتاب/المؤلف كما يظهر في عنوان المصدر وأضف رابطه في قسم المصادر. إذا لم تجب المقاطع عن السؤال فصرّح بذلك ولا تستنتج منها حكماً غير موجود.`
+    : instructions;
+
+  let answer;
+  const openAiKeys = getOpenAiKeys(env);
+  if (openAiKeys.length) {
+    try {
+      answer = await callOpenAi(env, input, qafInstructions, preferences);
+    } catch (openAiError) {
+      // Keep the app usable when an external model is unavailable; Qaf excerpts remain
+      // part of the fallback model's instructions when they were retrieved successfully.
+      if (!env.AI) throw openAiError;
+      console.error('OPENAI_FALLBACK_TO_CLOUDFLARE_AI', String(openAiError?.message || '').slice(0, 120));
+      answer = await callWorkersAi(env, input, qafInstructions);
+    }
+  } else {
+    answer = await callWorkersAi(env, input, qafInstructions);
+  }
+
+  const seen = new Set();
+  const sources = [...(answer.sources || []), ...qaf.sources].filter((source) => {
+    const url = source?.url;
+    if (typeof url !== 'string' || seen.has(url)) return false;
+    seen.add(url);
+    return true;
+  }).slice(0, 20);
+  return { ...answer, sources, qaf_search_status: qaf.status };
+}
+
+const PRIVACY_HTML = `<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>سياسة الخصوصية — مسلم</title><style>body{font-family:system-ui,"Noto Sans Arabic",sans-serif;background:#0b0b0d;color:#f5f5f7;line-height:1.9;margin:0}.wrap{max-width:860px;margin:auto;padding:32px 22px}h1,h2{line-height:1.4}h1{font-size:30px}a{color:#b9d6ff}.muted{color:#aaa}</style><main class="wrap"><p class="muted">مسلم | م — آخر تحديث: 9 ديسمبر 2026</p><h1>سياسة الخصوصية</h1><p>توضح هذه السياسة البيانات التي يعالجها تطبيق «مسلم» وكيفية استخدامها وحمايتها. التواصل: <a href="mailto:mouhamed.support@gmail.com">mouhamed.support@gmail.com</a>.</p><h2>البيانات التي نعالجها</h2><ul><li>بيانات الحساب: اسم المستخدم والبريد الإلكتروني وتجزئة كلمة المرور، ولا نخزن كلمة المرور بصيغتها المقروءة.</li><li>بيانات الاستخدام: المحادثات وسجلها وتفضيلات اللغة والمظهر والتعليمات المخصصة ورمز الدعوة.</li><li>الصور: تُرسل الصورة التي تختارها لغرض تحليلها والإجابة عن سؤالك. لا نحفظ ملف الصورة في سجل المحادثة في النسخة الحالية؛ لكن بياناتها تُرسل إلى مزود الذكاء الاصطناعي عند تفعيل التحليل بالصورة.</li><li>بيانات تشخيصية وأمنية محدودة للمساعدة في منع إساءة الاستخدام وتشخيص الأخطاء.</li></ul><h2>كيف نستخدم البيانات</h2><p>نستخدم البيانات لإنشاء الحساب والتحقق من البريد، وتقديم المحادثات، واستعادة الحساب، وحفظ الإعدادات، وتحسين موثوقية الخدمة وأمنها.</p><h2>مقدمو الخدمات</h2><p>تُستضاف خدمات التطبيق وقاعدة البيانات على Cloudflare. عند تفعيل OpenAI قد تُرسل نصوص المحادثة والصور المرفقة إلى OpenAI لمعالجة الإجابة والبحث. وعند تفعيل Qaf تُرسل صياغة سؤال إسلامي إلى واجهة Qaf لاسترجاع مقاطع من الكتب، ثم تُستخدم المقاطع المسترجعة في سياق الإجابة. وقد تُرسل بيانات محدودة إلى خوادم MCP التي يضيفها المستخدم بنفسه؛ أضف فقط خوادم تثق بها ولا تشارك معها معلومات حساسة. تخضع معالجة هذه الجهات لسياساتها وشروطها.</p><h2>الاحتفاظ والحذف</h2><p>نحتفظ ببيانات الحساب والمحادثات ما دام الحساب فعالاً أو بقدر ما يلزم لتقديم الخدمة. يستطيع المستخدم حذف المحادثات، ويمكنه طلب حذف الحساب من صفحة الملف الشخصي. قد تبقى سجلات تقنية احتياطية لفترة تشغيلية محدودة وفق سياسات مزود الاستضافة.</p><h2>الأمان</h2><p>تُخزّن كلمات المرور بصيغة مشتقة مع salt، وتُستخدم رموز جلسات موقعة، وتُحفظ مفاتيح الخدمات في أسرار Cloudflare ولا تُضمّن في تطبيق الهاتف أو المستودع. لا توجد وسيلة نقل أو تخزين تضمن أماناً مطلقاً.</p><h2>الأطفال</h2><p>التطبيق ليس موجهاً للأطفال دون السن الذي تسمح به القوانين المحلية دون موافقة ولي الأمر.</p><h2>التواصل وحقوقك</h2><p>المطور: محمد — <a href="https://t.me/mouhamed_ma">@mouhamed_ma</a>. للدعم وطلبات الوصول أو التصحيح أو الحذف، راسل <a href="mailto:mouhamed.support@gmail.com">mouhamed.support@gmail.com</a>.</p><p><a href="https://t.me/quran_maa">قناة المطور</a> · <a href="https://www.instagram.com/mohaa_raaa?avpt=MXJ6NzNjbXhndGZsNw==">Instagram</a> · <a href="https://www.tiktok.com/@moha_maaa">TikTok</a>.</p><p class="muted">هذه سياسة تشغيلية عامة وليست استشارة قانونية؛ راجعها قانونياً قبل الإطلاق التجاري أو النشر في متاجر التطبيقات.</p><p><a href="/terms">شروط الاستخدام</a> · <a href="/">العودة للتطبيق</a></p></main></html>`;
+const TERMS_HTML = `<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>شروط الاستخدام — مسلم</title><style>body{font-family:system-ui,"Noto Sans Arabic",sans-serif;background:#0b0b0d;color:#f5f5f7;line-height:1.9;margin:0}.wrap{max-width:860px;margin:auto;padding:32px 22px}h1,h2{line-height:1.4}h1{font-size:30px}a{color:#b9d6ff}.muted{color:#aaa}</style><main class="wrap"><p class="muted">مسلم | م — آخر تحديث: 9 ديسمبر 2026</p><h1>شروط الاستخدام</h1><p>باستخدام تطبيق «مسلم» فإنك توافق على هذه الشروط. المطور: محمد. للتواصل: <a href="mailto:mouhamed.support@gmail.com">mouhamed.support@gmail.com</a>.</p><h2>طبيعة الخدمة</h2><p>يقدم التطبيق مساعداً رقمياً عاماً للمعلومات الإسلامية والبحث والمحادثة. الإجابات مولدة آلياً وقد تتضمن أخطاء أو نقصاً أو اختلافاً في عرض المسائل.</p><h2>المراجع والأحكام الشرعية</h2><p>يحرص التطبيق على إظهار المراجع عند توفرها، والتمييز بين النص الشرعي والتفسير والرأي الفقهي. لا تعتبر الإجابة فتوى ملزمة أو بديلاً عن الرجوع إلى أهل العلم المؤهلين، خصوصاً في النوازل والعبادات والمعاملات والقضايا الشخصية. تحقق من نص الآية أو الحديث وتخريجه قبل نشره أو العمل به.</p><h2>حساب المستخدم</h2><p>أنت مسؤول عن سرية كلمة المرور وعن استخدام حسابك. يجب تقديم بريد تملكه والتحقق منه. لا تستخدم الخدمة لانتهاك القوانين أو حقوق الآخرين أو لمحاولة تعطيل الخدمة أو تجاوز ضوابط مزوديها.</p><h2>الاستخدام المجاني والتوفر</h2><p>ميزات التطبيق متاحة دون اشتراك مدفوع داخل التطبيق، ولا يفرض التطبيق عداد استخدام يومياً. لكن استمرار الخدمة وسرعتها وتوفر ميزات الذكاء الاصطناعي يتوقف على خطط وحدود وتوفر مزودي البنية التحتية وواجهات API، وقد تخضع لتكاليف تشغيلية أو توقفات خارج سيطرة المطور. لا يعني وصف التطبيق بأنه مجاني أن استهلاك مزودي الخدمات غير محدود أو مجاني.</p><h2>المحتوى المرسل</h2><p>أنت مسؤول عن النصوص والصور التي ترسلها. لا ترفع بيانات شخصية أو مستندات خاصة لا ترغب في مشاركتها مع مزود الذكاء الاصطناعي أو خادم MCP الذي تختاره.</p><h2>الملكية الفكرية</h2><p>اسم وهوية «مسلم | م» ومحتوى التطبيق الأصلي من أعمال المطور. لا يجوز نسخ التطبيق أو إعادة توزيعه أو استخدامه بطريقة تنتهك الحقوق أو القوانين.</p><h2>إخلاء المسؤولية وحدود المسؤولية</h2><p>تقدم الخدمة كما هي وبحسب توفرها. لا يضمن المطور خلو الإجابات أو المراجع من الأخطاء، ولا يتحمل قرارات المستخدم المبنية على إجابة آلية دون تحقق مستقل، بالقدر الذي يسمح به القانون.</p><h2>تعديل الشروط</h2><p>قد تُحدّث الشروط عند تطوير الخدمة. استمرار الاستخدام بعد نشر التحديث يعني قبول الشروط المعدلة وفق ما تسمح به القوانين.</p><h2>التواصل</h2><p>المطور: محمد — @mouhamed_ma. للدعم: <a href="mailto:mouhamed.support@gmail.com">mouhamed.support@gmail.com</a>.</p><p><a href="https://t.me/quran_maa">قناة المطور</a> · <a href="https://www.instagram.com/mohaa_raaa?avpt=MXJ6NzNjbXhndGZsNw==">Instagram</a> · <a href="https://www.tiktok.com/@moha_maaa">TikTok</a>.</p><p class="muted">هذه صياغة أولية للاستخدام داخل التطبيق وليست مراجعة قانونية محلية.</p><p><a href="/privacy">سياسة الخصوصية</a> · <a href="/">العودة للتطبيق</a></p></main></html>`;
+
+export class QafAuth extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.ready = ctx.blockConcurrencyWhile(async () => {
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY, username TEXT NOT NULL, email TEXT NOT NULL,
+        password_hash TEXT NOT NULL, password_salt TEXT NOT NULL,
+        verified_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        invite_code TEXT, referred_by TEXT
+      )`);
+      try { ctx.storage.sql.exec('ALTER TABLE users ADD COLUMN invite_code TEXT'); } catch { /* already exists */ }
+      try { ctx.storage.sql.exec('ALTER TABLE users ADD COLUMN referred_by TEXT'); } catch { /* already exists */ }
+      ctx.storage.sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_username_unique ON users(lower(username))');
+      ctx.storage.sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique ON users(lower(email))');
+      ctx.storage.sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_invite_unique ON users(invite_code)');
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS otp_codes (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL, purpose TEXT NOT NULL,
+        code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, consumed_at INTEGER
+      )`);
+      ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS otp_lookup ON otp_codes(user_id, purpose, created_at)');
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS sessions (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL, token_hash TEXT NOT NULL,
+        expires_at INTEGER NOT NULL, created_at TEXT NOT NULL, revoked_at TEXT
+      )`);
+      ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS sessions_lookup ON sessions(user_id, token_hash, expires_at)');
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS login_attempts (
+        identifier TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0,
+        window_started INTEGER NOT NULL, blocked_until INTEGER NOT NULL DEFAULT 0
+      )`);
+    });
+  }
+
+  userById(id) {
+    const user = this.ctx.storage.sql.exec(
+      'SELECT id, username, email, verified_at, created_at, invite_code, referred_by FROM users WHERE id = ?', id
+    ).toArray()[0];
+    if (!user) return null;
+    const referrals = this.ctx.storage.sql.exec('SELECT COUNT(*) AS total FROM users WHERE referred_by = ?', user.id).one();
+    return { ...user, referral_count: referrals?.total || 0 };
+  }
+
+  async issueCode(user, purpose) {
+    const now = Date.now();
+    const recent = this.ctx.storage.sql.exec(
+      'SELECT COUNT(*) AS n FROM otp_codes WHERE user_id = ? AND purpose = ? AND created_at >= ?',
+      user.id, purpose, now - 60 * 60 * 1000
+    ).one();
+    if ((recent?.n || 0) >= 5) throw new Error('OTP_RATE_LIMIT');
+    const code = randomCode();
+    const codeHash = await sha256(`${this.env.JWT_SECRET}:${user.id}:${purpose}:${code}`);
+    this.ctx.storage.sql.exec('UPDATE otp_codes SET consumed_at = ? WHERE user_id = ? AND purpose = ? AND consumed_at IS NULL', now, user.id, purpose);
+    this.ctx.storage.sql.exec(
+      'INSERT INTO otp_codes (id, user_id, purpose, code_hash, expires_at, attempts, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)',
+      uid(), user.id, purpose, codeHash, now + 10 * 60 * 1000, now
+    );
+    const isVerify = purpose === 'verify_email';
+    const subject = isVerify ? 'رمز تفعيل حساب مسلم' : 'رمز إعادة تعيين كلمة المرور';
+    const html = `<div dir="rtl" style="font-family:Arial,sans-serif;background:#111;color:#fff;padding:28px;border-radius:16px"><h2>مسلم | م</h2><p>${isVerify ? 'رمز تأكيد البريد الإلكتروني' : 'رمز إعادة تعيين كلمة المرور'}:</p><div style="font-size:32px;letter-spacing:8px;font-weight:bold;background:#242424;padding:18px;border-radius:12px;text-align:center">${code}</div><p>صلاحية الرمز 10 دقائق. لا تشاركه مع أي شخص.</p></div>`;
+    await sendSmtpEmail(this.env, user.email, subject, `رمزك: ${code}\nصالح لمدة 10 دقائق. لا تشاركه مع أي شخص.`, html);
+  }
+
+  async verifyCode(userId, purpose, code) {
+    const row = this.ctx.storage.sql.exec(
+      'SELECT id, code_hash, expires_at, attempts FROM otp_codes WHERE user_id = ? AND purpose = ? AND consumed_at IS NULL ORDER BY created_at DESC LIMIT 1', userId, purpose
+    ).toArray()[0];
+    if (!row || row.expires_at < Date.now() || row.attempts >= 6) return false;
+    const hash = await sha256(`${this.env.JWT_SECRET}:${userId}:${purpose}:${code}`);
+    if (hash !== row.code_hash) {
+      this.ctx.storage.sql.exec('UPDATE otp_codes SET attempts = attempts + 1 WHERE id = ?', row.id);
+      return false;
+    }
+    this.ctx.storage.sql.exec('UPDATE otp_codes SET consumed_at = ? WHERE id = ?', Date.now(), row.id);
+    return true;
+  }
+
+  async createSession(user) {
+    const expiresAt = Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 14;
+    const token = await signToken({ sub: user.id, username: user.username, exp: expiresAt }, this.env.JWT_SECRET);
+    this.ctx.storage.sql.exec(
+      'INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)',
+      uid(), user.id, await sha256(token), expiresAt * 1000, nowIso()
+    );
+    return token;
+  }
+
+  async register({ username, email, password, invite_code }) {
+    username = String(username || '').trim();
+    email = String(email || '').trim().toLowerCase();
+    invite_code = String(invite_code || '').trim().toUpperCase();
+    if (!validateUsername(username)) return { status: 400, error: 'اسم المستخدم يجب أن يتكون من 3 إلى 24 حرفاً أو رقماً باللغة الإنجليزية.' };
+    if (!validateEmail(email)) return { status: 400, error: 'البريد الإلكتروني غير صحيح.' };
+    if (!validatePassword(password)) return { status: 400, error: 'كلمة المرور يجب أن تحتوي 10 أحرف على الأقل وحرفاً ورقماً.' };
+    const existing = this.ctx.storage.sql.exec(
+      'SELECT id, username, email, verified_at FROM users WHERE lower(username) = lower(?) OR lower(email) = lower(?) LIMIT 1', username, email
+    ).toArray()[0];
+    if (existing) {
+      if (!existing.verified_at && existing.email === email && existing.username === username) {
+        try {
+          await this.issueCode(existing, 'verify_email');
+          return { status: 202, ok: true, verification_required: true, email_masked: email.replace(/^(.).+(@.*)$/, '$1***$2') };
+        } catch (error) {
+          return { status: error.message === 'OTP_RATE_LIMIT' ? 429 : 503, error: error.message === 'OTP_RATE_LIMIT' ? 'تم تجاوز عدد طلبات الرموز. حاول لاحقاً.' : 'تعذر إرسال البريد. تحقق من إعدادات SMTP.' };
+        }
+      }
+      return { status: 409, error: 'اسم المستخدم أو البريد مستخدم بالفعل.' };
+    }
+    let referredBy = null;
+    if (invite_code) {
+      const inviter = this.ctx.storage.sql.exec('SELECT id FROM users WHERE upper(invite_code) = ?', invite_code).toArray()[0];
+      if (inviter) referredBy = inviter.id;
+    }
+    const id = uid();
+    const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+    const passwordHash = await derivePassword(password, salt);
+    const code = randomInviteCode();
+    const now = nowIso();
+    try {
+      this.ctx.storage.sql.exec(
+        'INSERT INTO users (id, username, email, password_hash, password_salt, verified_at, created_at, updated_at, invite_code, referred_by) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)',
+        id, username, email, passwordHash, salt, now, now, code, referredBy
+      );
+    } catch { return { status: 409, error: 'اسم المستخدم أو البريد مستخدم بالفعل.' }; }
+    try {
+      await this.issueCode({ id, username, email }, 'verify_email');
+    } catch (error) {
+      return { status: error.message === 'OTP_RATE_LIMIT' ? 429 : 503, error: error.message === 'OTP_RATE_LIMIT' ? 'تم تجاوز عدد طلبات الرموز. حاول لاحقاً.' : 'تم حفظ الحساب، لكن تعذر إرسال رمز التحقق. أعد الإرسال بعد التحقق من إعداد البريد.' };
+    }
+    return { status: 201, ok: true, verification_required: true, email_masked: email.replace(/^(.).+(@.*)$/, '$1***$2') };
+  }
+
+  async verify({ email, code }) {
+    email = String(email || '').trim().toLowerCase();
+    code = String(code || '').trim();
+    const user = this.ctx.storage.sql.exec('SELECT id, username, email, verified_at FROM users WHERE lower(email) = lower(?)', email).toArray()[0];
+    if (!user || !/^\d{6}$/.test(code)) return { status: 400, error: 'رمز التحقق غير صحيح أو منتهي الصلاحية.' };
+    if (!(await this.verifyCode(user.id, 'verify_email', code))) return { status: 400, error: 'رمز التحقق غير صحيح أو منتهي الصلاحية.' };
+    const now = nowIso();
+    this.ctx.storage.sql.exec('UPDATE users SET verified_at = ?, updated_at = ? WHERE id = ?', now, now, user.id);
+    const token = await this.createSession(user);
+    return { status: 200, ok: true, token, user: this.userById(user.id) };
+  }
+
+  async login({ identifier, password }) {
+    identifier = String(identifier || '').trim();
+    const identity = identifier.toLowerCase().slice(0, 260);
+    const now = Date.now();
+    const attempt = this.ctx.storage.sql.exec('SELECT failures, window_started, blocked_until FROM login_attempts WHERE identifier = ?', identity).toArray()[0];
+    if (attempt?.blocked_until > now) return { status: 429, error: 'محاولات كثيرة غير ناجحة. انتظر 15 دقيقة ثم حاول مجدداً.' };
+    const user = this.ctx.storage.sql.exec(
+      'SELECT id, username, email, password_hash, password_salt, verified_at FROM users WHERE lower(email) = lower(?) OR lower(username) = lower(?) LIMIT 1', identifier, identifier
+    ).toArray()[0];
+    const valid = user && await derivePassword(String(password || ''), user.password_salt) === user.password_hash;
+    if (!valid) {
+      const inWindow = attempt && now - attempt.window_started < 15 * 60 * 1000;
+      const failures = inWindow ? (attempt.failures || 0) + 1 : 1;
+      const windowStarted = inWindow ? attempt.window_started : now;
+      const blockedUntil = failures >= 10 ? now + 15 * 60 * 1000 : 0;
+      this.ctx.storage.sql.exec('INSERT INTO login_attempts (identifier, failures, window_started, blocked_until) VALUES (?, ?, ?, ?) ON CONFLICT(identifier) DO UPDATE SET failures = excluded.failures, window_started = excluded.window_started, blocked_until = excluded.blocked_until', identity, failures, windowStarted, blockedUntil);
+      return { status: blockedUntil ? 429 : 401, error: blockedUntil ? 'تم إيقاف المحاولات مؤقتاً بسبب تكرار بيانات الدخول الخاطئة.' : 'بيانات الدخول غير صحيحة.' };
+    }
+    this.ctx.storage.sql.exec('DELETE FROM login_attempts WHERE identifier = ?', identity);
+    if (!user.verified_at) return { status: 403, error: 'يجب تأكيد البريد الإلكتروني قبل تسجيل الدخول.', code: 'EMAIL_NOT_VERIFIED' };
+    return { status: 200, ok: true, token: await this.createSession(user), user: this.userById(user.id) };
+  }
+
+  async resend({ email }) {
+    email = String(email || '').trim().toLowerCase();
+    const user = this.ctx.storage.sql.exec('SELECT id, username, email, verified_at FROM users WHERE lower(email) = lower(?)', email).toArray()[0];
+    if (!user) return { status: 200, ok: true, message: 'إذا كان الحساب موجوداً فسيتم إرسال الرمز.' };
+    if (user.verified_at) return { status: 409, error: 'الحساب مفعل بالفعل.' };
+    try { await this.issueCode(user, 'verify_email'); return { status: 200, ok: true, message: 'تم إرسال رمز جديد.' }; }
+    catch (error) { return { status: error.message === 'OTP_RATE_LIMIT' ? 429 : 503, error: error.message === 'OTP_RATE_LIMIT' ? 'تم تجاوز عدد طلبات الرموز. حاول لاحقاً.' : 'تعذر إرسال البريد حالياً.' }; }
+  }
+
+  async forgot({ email }) {
+    email = String(email || '').trim().toLowerCase();
+    const user = this.ctx.storage.sql.exec('SELECT id, username, email FROM users WHERE lower(email) = lower(?) AND verified_at IS NOT NULL', email).toArray()[0];
+    if (user) {
+      try { await this.issueCode(user, 'reset_password'); }
+      catch (error) { return { status: error.message === 'OTP_RATE_LIMIT' ? 429 : 503, error: error.message === 'OTP_RATE_LIMIT' ? 'تم تجاوز عدد طلبات الرموز. حاول لاحقاً.' : 'تعذر إرسال البريد حالياً.' }; }
+    }
+    return { status: 200, ok: true, message: 'إذا كان البريد مرتبطاً بحساب مفعل فسيصلك رمز إعادة التعيين.' };
+  }
+
+  async reset({ email, code, password }) {
+    email = String(email || '').trim().toLowerCase();
+    code = String(code || '').trim();
+    if (!validatePassword(password)) return { status: 400, error: 'كلمة المرور يجب أن تحتوي 10 أحرف على الأقل وحرفاً ورقماً.' };
+    const user = this.ctx.storage.sql.exec('SELECT id FROM users WHERE lower(email) = lower(?) AND verified_at IS NOT NULL', email).toArray()[0];
+    if (!user || !/^\d{6}$/.test(code) || !(await this.verifyCode(user.id, 'reset_password', code))) return { status: 400, error: 'رمز التحقق غير صحيح أو منتهي الصلاحية.' };
+    const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+    const passwordHash = await derivePassword(password, salt);
+    this.ctx.storage.sql.exec('UPDATE users SET password_hash = ?, password_salt = ?, updated_at = ? WHERE id = ?', passwordHash, salt, nowIso(), user.id);
+    this.ctx.storage.sql.exec('UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', nowIso(), user.id);
+    return { status: 200, ok: true, message: 'تم تغيير كلمة المرور. سجل الدخول من جديد.' };
+  }
+
+  async authenticate(token) {
+    const payload = await verifyToken(token, this.env.JWT_SECRET);
+    if (!payload) return null;
+    const tokenHash = await sha256(token);
+    const session = this.ctx.storage.sql.exec(
+      'SELECT id FROM sessions WHERE user_id = ? AND token_hash = ? AND revoked_at IS NULL AND expires_at > ?', payload.sub, tokenHash, Date.now()
+    ).toArray()[0];
+    return session ? this.userById(payload.sub) : null;
+  }
+
+  async logout(token) {
+    const tokenHash = await sha256(token);
+    this.ctx.storage.sql.exec('UPDATE sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL', nowIso(), tokenHash);
+    return { ok: true };
+  }
+
+  async deleteAccount(userId) {
+    this.ctx.storage.sql.exec('DELETE FROM sessions WHERE user_id = ?', userId);
+    this.ctx.storage.sql.exec('DELETE FROM otp_codes WHERE user_id = ?', userId);
+    this.ctx.storage.sql.exec('DELETE FROM users WHERE id = ?', userId);
+    return { ok: true };
+  }
+}
+
+export class QafUserData extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.ready = ctx.blockConcurrencyWhile(async () => {
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS user_preferences (
+        id INTEGER PRIMARY KEY CHECK (id = 1), language TEXT NOT NULL DEFAULT 'ar',
+        theme TEXT NOT NULL DEFAULT 'dark', response_length TEXT NOT NULL DEFAULT 'medium',
+        custom_instructions TEXT NOT NULL DEFAULT '', haptics INTEGER NOT NULL DEFAULT 1,
+        invite_name TEXT NOT NULL DEFAULT '', invite_theme TEXT NOT NULL DEFAULT 'midnight',
+        invite_title TEXT NOT NULL DEFAULT 'رفيقك في المعرفة الإسلامية', invite_message TEXT NOT NULL DEFAULT 'شارك النور والمعرفة مع من تحب.',
+        mcp_servers TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL
+      )`);
+      for (const [name, declaration] of [
+        ['invite_name', "TEXT NOT NULL DEFAULT ''"], ['invite_theme', "TEXT NOT NULL DEFAULT 'midnight'"], ['invite_title', "TEXT NOT NULL DEFAULT 'رفيقك في المعرفة الإسلامية'"], ['invite_message', "TEXT NOT NULL DEFAULT 'شارك النور والمعرفة مع من تحب.'"], ['mcp_servers', "TEXT NOT NULL DEFAULT '[]'"]
+      ]) { try { ctx.storage.sql.exec(`ALTER TABLE user_preferences ADD COLUMN ${name} ${declaration}`); } catch { /* already exists */ } }
+      ctx.storage.sql.exec('INSERT OR IGNORE INTO user_preferences (id, updated_at) VALUES (1, ?)', nowIso());
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS conversations (
+        id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      )`);
+      ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS conversations_updated ON conversations(updated_at)');
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS messages (
+        id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+        content TEXT NOT NULL, created_at TEXT NOT NULL,
+        sources_json TEXT NOT NULL DEFAULT '[]', attachment_name TEXT
+      )`);
+      try { ctx.storage.sql.exec("ALTER TABLE messages ADD COLUMN sources_json TEXT NOT NULL DEFAULT '[]'"); } catch { /* already exists */ }
+      try { ctx.storage.sql.exec('ALTER TABLE messages ADD COLUMN attachment_name TEXT'); } catch { /* already exists */ }
+      ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS messages_conversation ON messages(conversation_id, created_at)');
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS feedback (
+        id TEXT PRIMARY KEY, rating INTEGER NOT NULL, note TEXT, created_at TEXT NOT NULL
+      )`);
+    });
+  }
+
+  getPreferences() {
+    const row = this.ctx.storage.sql.exec('SELECT language, theme, response_length, custom_instructions, haptics, invite_name, invite_theme, invite_title, invite_message, mcp_servers FROM user_preferences WHERE id = 1').toArray()[0] || {};
+    let servers = [];
+    try { servers = JSON.parse(row.mcp_servers || '[]'); } catch { servers = []; }
+    return { ...row, mcp_servers: servers };
+  }
+
+  updatePreferences(input) {
+    const old = this.getPreferences();
+    const languages = new Set(['ar', 'en', 'fr']);
+    const themes = new Set(['dark', 'light', 'system']);
+    const lengths = new Set(['short', 'medium', 'long']);
+    const inviteThemes = new Set(['midnight', 'emerald', 'sand', 'royal', 'blue', 'rose']);
+    const mcpServers = input.mcp_servers === undefined ? old.mcp_servers : (Array.isArray(input.mcp_servers) ? input.mcp_servers.slice(0, 5).map((server, index) => ({
+      label: String(server.label || `mcp_${index + 1}`).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32),
+      url: safeUrl(server.url)
+    })).filter((server) => server.url) : old.mcp_servers);
+    const value = {
+      language: languages.has(input.language) ? input.language : old.language,
+      theme: themes.has(input.theme) ? input.theme : old.theme,
+      response_length: lengths.has(input.response_length) ? input.response_length : old.response_length,
+      custom_instructions: input.custom_instructions === undefined ? old.custom_instructions : String(input.custom_instructions).slice(0, 2000),
+      haptics: input.haptics === undefined ? old.haptics : (input.haptics ? 1 : 0),
+      invite_name: input.invite_name === undefined ? old.invite_name : String(input.invite_name).slice(0, 40),
+      invite_theme: inviteThemes.has(input.invite_theme) ? input.invite_theme : old.invite_theme,
+      invite_title: input.invite_title === undefined ? old.invite_title : String(input.invite_title).slice(0, 60),
+      invite_message: input.invite_message === undefined ? old.invite_message : String(input.invite_message).slice(0, 140),
+      mcp_servers: mcpServers
+    };
+    this.ctx.storage.sql.exec(
+      'UPDATE user_preferences SET language = ?, theme = ?, response_length = ?, custom_instructions = ?, haptics = ?, invite_name = ?, invite_theme = ?, invite_title = ?, invite_message = ?, mcp_servers = ?, updated_at = ? WHERE id = 1',
+      value.language, value.theme, value.response_length, value.custom_instructions, value.haptics, value.invite_name, value.invite_theme, value.invite_title, value.invite_message, JSON.stringify(value.mcp_servers), nowIso()
+    );
+    return value;
+  }
+
+  async chat({ message, conversationId, image }) {
+    const userMessage = String(message || '').trim();
+    const hasImage = image && typeof image.data === 'string' && image.data.length > 0;
+    if ((!userMessage && !hasImage) || userMessage.length > 12000) throw new Error('INVALID_MESSAGE');
+    if (hasImage) {
+      if (image.data.length > 9_500_000) throw new Error('IMAGE_TOO_LARGE');
+      const mime = String(image.mime_type || 'image/jpeg').toLowerCase();
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(mime)) throw new Error('IMAGE_TYPE_NOT_SUPPORTED');
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(image.data)) throw new Error('IMAGE_INVALID');
+    }
+    const id = conversationId && /^[0-9a-f-]{36}$/i.test(conversationId) ? conversationId : uid();
+    let conversation = this.ctx.storage.sql.exec('SELECT id, title FROM conversations WHERE id = ?', id).toArray()[0];
+    if (!conversation) {
+      conversation = { id, title: (userMessage || 'تحليل صورة').slice(0, 64) };
+      const now = nowIso();
+      this.ctx.storage.sql.exec('INSERT INTO conversations (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)', id, conversation.title, now, now);
+    }
+    const prefs = this.getPreferences();
+    const recent = this.ctx.storage.sql.exec('SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY created_at DESC LIMIT 14', id).toArray().reverse();
+    const lengthText = { short: 'مختصرة', medium: 'متوسطة', long: 'مفصلة' }[prefs.response_length] || 'متوسطة';
+    const qafSearchReady = getQafKeys(this.env).length > 0 && Boolean(qafEndpoint(this.env));
+    const openAiWebSearchReady = getOpenAiKeys(this.env).length > 0;
+    const searchAvailability = [
+      qafSearchReady ? 'يتوفر استرجاع مباشر لنصوص الكتب الإسلامية من مكتبة قاف؛ استخدمه عند ملاءمته وأظهر روابط المقاطع.' : '',
+      openAiWebSearchReady ? 'يتوفر بحث ويب عبر OpenAI؛ استخدمه للمعلومات الحديثة والمصادر الرسمية عند الحاجة.' : ''
+    ].filter(Boolean).join(' ')
+      || 'لا تتوفر حالياً خدمة بحث أو استرجاع خارجي؛ لا تدّع أنك بحثت، ولا تخترع روابط أو مراجع أو أرقام أحاديث. صرّح بحدود المعلومات المتاحة.';
+    const instructions = `أنت «مسلم | م»، مساعد إسلامي عربي متعدد المهام. أجب بلغة المستخدم (الافتراضي العربية) وبأسلوب واضح محترم. طول الإجابة: ${lengthText}. تعليمات إضافية من المستخدم: ${prefs.custom_instructions || 'لا توجد'}.\n\nحالة البحث: ${searchAvailability}\n\nمنهج التوثيق: عند السؤال الإسلامي استخدم البحث في المصادر الموثوقة المتاحة، وفضّل القرآن الكريم ومواقع النصوص الحديثية والتخريج والموسوعات العلمية المعروفة. لا تخترع آية أو حديثاً أو رقماً أو حكماً أو نسبةً لمصدر. لا تذكر صحة حديث أو ضعفه إلا إذا ظهر تخريج موثوق؛ اذكر الكتاب ورقم الحديث أو الباب متى أمكن، وميّز بين المتن والتفسير والاستنباط. عند وجود خلاف فقهي معتبر اعرضه بإيجاز واذكر اختلاف المذاهب/أهل العلم دون ادعاء إجماع. لا تصدر فتوى شخصية ملزمة؛ نبّه إلى سؤال عالم مؤهل في النوازل والقرارات الشخصية.\n\nإذا استخدمت بحث الويب أو مقاطع قاف، أضف قسم «المصادر» مع عناوين دقيقة وروابط قابلة للفتح. ميّز بين النص المنقول والشرح والاستنباط. إذا تعذر العثور على دليل موثوق فقل ذلك صراحة. لا تزعم امتلاك مكتبة خاصة كاملة أو أنك تعلمت ذاتياً أو حدّثت أوزان النموذج. حسّن المخرجات عبر الاستناد إلى المصادر الظاهرة في كل جلسة فقط.\n\nعند تحليل صورة: صف ما يظهر فقط، ولا تستنتج معلومات غير ظاهرة، وإذا كان فيها نص ديني فنبّه إلى ضرورة التحقق من النص الأصلي.`;
+    const input = recent.map((row) => ({ role: row.role, content: row.content }));
+    const content = [{ type: 'input_text', text: userMessage || 'حلّل الصورة المرفقة وأجب عنها.' }];
+    if (hasImage) content.push({ type: 'input_image', image_url: `data:${image.mime_type || 'image/jpeg'};base64,${image.data}`, detail: 'auto' });
+    input.push({ role: 'user', content });
+    const storedText = userMessage || '[صورة مرفقة للتحليل]';
+    const now = nowIso();
+    this.ctx.storage.sql.exec(
+      'INSERT INTO messages (id, conversation_id, role, content, created_at, sources_json, attachment_name) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      uid(), id, 'user', storedText, now, '[]', hasImage ? String(image.name || 'image').slice(0, 120) : null
+    );
+    const answer = await generateAnswer(this.env, input, instructions, prefs);
+    const finished = nowIso();
+    this.ctx.storage.sql.exec(
+      'INSERT INTO messages (id, conversation_id, role, content, created_at, sources_json, attachment_name) VALUES (?, ?, ?, ?, ?, ?, NULL)',
+      uid(), id, 'assistant', answer.text, finished, JSON.stringify(answer.sources)
+    );
+    this.ctx.storage.sql.exec('UPDATE conversations SET updated_at = ? WHERE id = ?', finished, id);
+    return { conversation_id: id, title: conversation.title, answer: answer.text, sources: answer.sources, model: answer.model, provider: answer.provider };
+  }
+
+  listConversations() {
+    return this.ctx.storage.sql.exec('SELECT id, title, created_at, updated_at FROM conversations ORDER BY updated_at DESC LIMIT 150').toArray();
+  }
+  getConversation(id) {
+    const conversation = this.ctx.storage.sql.exec('SELECT id, title, created_at, updated_at FROM conversations WHERE id = ?', id).toArray()[0];
+    if (!conversation) return null;
+    const messages = this.ctx.storage.sql.exec('SELECT id, role, content, created_at, sources_json, attachment_name FROM messages WHERE conversation_id = ? ORDER BY created_at', id).toArray().map((row) => {
+      let sources = [];
+      try { sources = JSON.parse(row.sources_json || '[]'); } catch { sources = []; }
+      return { ...row, sources };
+    });
+    return { conversation, messages };
+  }
+  deleteConversation(id) {
+    this.ctx.storage.sql.exec('DELETE FROM messages WHERE conversation_id = ?', id);
+    this.ctx.storage.sql.exec('DELETE FROM conversations WHERE id = ?', id);
+    return { ok: true };
+  }
+  clearHistory() {
+    this.ctx.storage.sql.exec('DELETE FROM messages');
+    this.ctx.storage.sql.exec('DELETE FROM conversations');
+    return { ok: true };
+  }
+  saveFeedback({ rating, note }) {
+    const value = Math.max(1, Math.min(5, Number(rating) || 5));
+    this.ctx.storage.sql.exec('INSERT INTO feedback (id, rating, note, created_at) VALUES (?, ?, ?, ?)', uid(), value, String(note || '').slice(0, 1200), nowIso());
+    return { ok: true };
+  }
+  erase() {
+    this.ctx.storage.sql.exec('DELETE FROM messages');
+    this.ctx.storage.sql.exec('DELETE FROM conversations');
+    this.ctx.storage.sql.exec('DELETE FROM feedback');
+    this.ctx.storage.sql.exec('DELETE FROM user_preferences');
+    return { ok: true };
+  }
+}
+
+function htmlResponse(html) {
+  return new Response(html, { status: 200, headers: {
+    'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=300',
+    'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin',
+    'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+  } });
+}
+
+async function route(request, env) {
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/+$/, '') || '/';
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
+  if (path === '/health' && request.method === 'GET') {
+    return json({
+      ok: true, service: 'muslim-islamic-ai-api', version: VERSION, storage: 'sqlite-durable-objects',
+      openai_keys_configured: getOpenAiKeys(env).length, workers_ai_ready: Boolean(env.AI),
+      email_ready: Boolean(env.SMTP_USER && env.SMTP_APP_PASSWORD), qaf_api_keys_configured: getQafKeys(env).length,
+      qaf_api_base_url_configured: Boolean(qafEndpoint(env)),
+      image_analysis: getOpenAiKeys(env).length > 0 || (getQafKeys(env).length > 0 && Boolean(qafEndpoint(env))) || Boolean(env.AI)
+    });
+  }
+  if (path === '/privacy' && request.method === 'GET') return htmlResponse(PRIVACY_HTML);
+  if (path === '/terms' && request.method === 'GET') return htmlResponse(TERMS_HTML);
+  if (path === '/about' && request.method === 'GET') return htmlResponse(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>عن مسلم</title><body style="font-family:system-ui;background:#0b0b0d;color:white;max-width:760px;margin:40px auto;padding:20px;line-height:2"><h1>مسلم | م</h1><p>مساعد ذكاء اصطناعي إسلامي. المطور: محمد — @mouhamed_ma</p><p><a href="https://t.me/quran_maa">قناة تيليغرام</a> · <a href="https://www.instagram.com/mohaa_raaa?avpt=MXJ6NzNjbXhndGZsNw==">Instagram</a> · <a href="https://www.tiktok.com/@moha_maaa">TikTok</a></p><p><a href="mailto:mouhamed.support@gmail.com">mouhamed.support@gmail.com</a></p></body></html>`);
+  const inviteMatch = path.match(/^\/invite\/([A-Z2-9]{6,12})$/i);
+  if (inviteMatch && request.method === 'GET') {
+    const code = htmlEscape(inviteMatch[1].toUpperCase());
+    return htmlResponse(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>دعوة إلى مسلم</title><body style="font-family:system-ui;background:#0b0b0d;color:white;text-align:center;padding:48px 20px"><h1>مسلم | م</h1><p>انضم إلى مساعدك الإسلامي الذكي</p><p style="font-size:26px;letter-spacing:4px">${code}</p><p>استخدم رمز الدعوة عند إنشاء حسابك.</p></body></html>`);
+  }
+  if (!env.AUTH || !env.USER_DATA || !env.JWT_SECRET) return fail('إعدادات الخادم غير مكتملة.', 503, 'SERVER_NOT_CONFIGURED');
+  const auth = env.AUTH.getByName(AUTH_OBJECT_NAME);
+  const body = ['POST', 'PATCH', 'PUT'].includes(request.method) ? await parseBody(request) : {};
+  if (['POST', 'PATCH', 'PUT'].includes(request.method) && !body) return fail('بيانات الطلب غير صالحة أو يتجاوز حجمها المسموح.');
+
+  if (request.method === 'POST' && path === '/api/auth/register') return statusResult(await auth.register(body));
+  if (request.method === 'POST' && path === '/api/auth/verify') return statusResult(await auth.verify(body));
+  if (request.method === 'POST' && path === '/api/auth/login') return statusResult(await auth.login(body));
+  if (request.method === 'POST' && path === '/api/auth/resend') return statusResult(await auth.resend(body));
+  if (request.method === 'POST' && path === '/api/auth/forgot') return statusResult(await auth.forgot(body));
+  if (request.method === 'POST' && path === '/api/auth/reset') return statusResult(await auth.reset(body));
+
+  const token = getToken(request);
+  const user = await auth.authenticate(token);
+  if (!user) return fail('جلسة الدخول غير صالحة أو منتهية.', 401, 'UNAUTHORIZED');
+  const data = env.USER_DATA.getByName(user.id);
+
+  if (request.method === 'POST' && path === '/api/auth/logout') { await auth.logout(token); return json({ ok: true }); }
+  if (request.method === 'DELETE' && path === '/api/auth/account') {
+    await data.erase();
+    await auth.deleteAccount(user.id);
+    return json({ ok: true, message: 'تم حذف الحساب وبياناته من مساحة التخزين الأساسية.' });
+  }
+  if (request.method === 'GET' && path === '/api/me') return json({ ok: true, user, preferences: data.getPreferences() });
+  if (request.method === 'GET' && path === '/api/config') {
+    const preferences = data.getPreferences();
+    return json({ ok: true, config: {
+      provider: getOpenAiKeys(env).length ? 'openai' : (env.AI ? (getQafKeys(env).length && qafEndpoint(env) ? 'cloudflare-ai-with-qaf-retrieval' : 'cloudflare-ai-fallback') : 'not-configured'),
+      openai_keys_configured: getOpenAiKeys(env).length, email_ready: Boolean(env.SMTP_USER && env.SMTP_APP_PASSWORD),
+      qaf_keys_configured: getQafKeys(env).length, qaf_endpoint_ready: Boolean(qafEndpoint(env)), qaf_retrieval_ready: Boolean(getQafKeys(env).length && qafEndpoint(env)),
+      mcp_servers: preferences.mcp_servers.length, free_in_app: true
+    } });
+  }
+  if (request.method === 'GET' && path === '/api/sources') return json({ ok: true, sources: TRUSTED_SOURCES });
+  if (request.method === 'PATCH' && path === '/api/preferences') return json({ ok: true, preferences: data.updatePreferences(body) });
+  if (request.method === 'POST' && path === '/api/chat') {
+    try {
+      const result = await data.chat({ message: body.message, conversationId: body.conversation_id, image: body.image || null });
+      return json({ ok: true, ...result });
+    } catch (error) {
+      const code = error.message || 'CHAT_FAILED';
+      const messages = {
+        AI_NOT_CONFIGURED: 'خدمة الذكاء الاصطناعي غير مفعلة. أضف مفاتيح OpenAI إلى أسرار Cloudflare أو فعّل Workers AI.',
+        INVALID_MESSAGE: 'اكتب سؤالاً أو أرفق صورة صالحة.', IMAGE_TOO_LARGE: 'حجم الصورة أكبر من الحد التقني المسموح (7 ميغابايت تقريباً).',
+        IMAGE_TYPE_NOT_SUPPORTED: 'الصور المدعومة هي JPG وPNG وWebP.', IMAGE_INVALID: 'ملف الصورة غير صالح.',
+        AI_EMPTY_RESPONSE: 'لم يصل رد صالح من مزود الذكاء الاصطناعي.', SMTP_NOT_CONFIGURED: 'لم يتم ضبط بريد إرسال رموز التحقق.'
+      };
+      return fail(messages[code] || 'تعذر إكمال الإجابة حالياً. تحقق من إعداد مزود الذكاء الاصطناعي ثم حاول مرة أخرى.', code.startsWith('IMAGE') || code === 'INVALID_MESSAGE' ? 400 : 502, code);
+    }
+  }
+  if (request.method === 'GET' && path === '/api/conversations') return json({ ok: true, conversations: data.listConversations() });
+  if (request.method === 'DELETE' && path === '/api/history') return json(data.clearHistory());
+  const conversationMatch = path.match(/^\/api\/conversations\/([0-9a-f-]{36})$/i);
+  if (request.method === 'GET' && conversationMatch) {
+    const result = data.getConversation(conversationMatch[1]);
+    if (!result) return fail('المحادثة غير موجودة.', 404, 'NOT_FOUND');
+    return json({ ok: true, ...result });
+  }
+  if (request.method === 'DELETE' && conversationMatch) return json(data.deleteConversation(conversationMatch[1]));
+  if (request.method === 'POST' && path === '/api/feedback') return json(data.saveFeedback(body));
+  return fail('المسار غير موجود.', 404, 'NOT_FOUND');
+}
+
+export default {
+  async fetch(request, env) {
+    try { return await route(request, env); }
+    catch (error) {
+      // Never log credentials, request bodies, or verification codes.
+      console.error('MUSLIM_API_ERROR', String(error?.message || 'INTERNAL_ERROR').slice(0, 180));
+      return fail('حدث خطأ داخلي. حاول مرة أخرى.', 500, 'INTERNAL_ERROR');
+    }
+  }
+};

@@ -1,0 +1,514 @@
+import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'api_client.dart';
+import 'chat_page.dart';
+
+const Color appBlack = Color(0xFF101114);
+const Color appPanel = Color(0xFF1B1D22);
+const Color appPanel2 = Color(0xFF24272E);
+const Color appMuted = Color(0xFF9DA2AB);
+const Color appBlue = Color(0xFFB8D2FF);
+const Color appLine = Color(0xFF30343C);
+final ValueNotifier<ThemeMode> appThemeMode = ValueNotifier(ThemeMode.dark);
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const MuslimApp());
+}
+
+class MuslimApp extends StatelessWidget {
+  const MuslimApp({super.key});
+
+  ThemeData _theme(Brightness brightness) {
+    final dark = brightness == Brightness.dark;
+    final base = ThemeData(useMaterial3: true, brightness: brightness);
+    final surface = dark ? appPanel : const Color(0xFFF1F3F7);
+    final background = dark ? appBlack : const Color(0xFFF8F9FC);
+    return base.copyWith(
+      scaffoldBackgroundColor: background,
+      colorScheme: base.colorScheme.copyWith(
+        primary: dark ? appBlue : const Color(0xFF315C99),
+        surface: surface,
+        onSurface: dark ? const Color(0xFFF5F6F8) : const Color(0xFF17191E),
+      ),
+      textTheme: base.textTheme.apply(
+        fontFamily: 'sans-serif',
+        bodyColor: dark ? const Color(0xFFF5F6F8) : const Color(0xFF17191E),
+        displayColor: dark ? Colors.white : const Color(0xFF17191E),
+      ).copyWith(
+        titleLarge: base.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+        titleMedium: base.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+        bodyLarge: base.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w600, height: 1.55),
+        bodyMedium: base.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500, height: 1.5),
+      ),
+      appBarTheme: AppBarTheme(
+        backgroundColor: background,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        centerTitle: true,
+        titleTextStyle: TextStyle(color: dark ? Colors.white : Colors.black87, fontSize: 18, fontWeight: FontWeight.w800),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: surface,
+        hintStyle: const TextStyle(color: appMuted, fontWeight: FontWeight.w500),
+        labelStyle: const TextStyle(fontWeight: FontWeight.w700),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none),
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none),
+        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide(color: dark ? appBlue : const Color(0xFF315C99), width: 1.3)),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 17, vertical: 16),
+      ),
+      cardTheme: CardThemeData(color: surface, elevation: 0, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22))),
+      dividerColor: dark ? appLine : const Color(0xFFE0E3E9),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<ThemeMode>(
+        valueListenable: appThemeMode,
+        builder: (context, mode, _) => MaterialApp(
+          debugShowCheckedModeBanner: false,
+          title: 'مسلم | م',
+          theme: _theme(Brightness.light),
+          darkTheme: _theme(Brightness.dark),
+          themeMode: mode,
+          home: const AuthGate(),
+        ),
+      );
+}
+
+class MuslimMark extends StatelessWidget {
+  const MuslimMark({super.key, this.size = 54, this.compact = false});
+  final double size;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: Theme.of(context).brightness == Brightness.dark ? appPanel2 : const Color(0xFFE9EEF7),
+          borderRadius: BorderRadius.circular(size * .31),
+          border: Border.all(color: Theme.of(context).dividerColor.withOpacity(.7)),
+        ),
+        alignment: Alignment.center,
+        child: Text('م', style: TextStyle(fontSize: size * .57, fontWeight: FontWeight.w900, height: 1, color: Theme.of(context).colorScheme.onSurface)),
+      );
+}
+
+class BrandHeading extends StatelessWidget {
+  const BrandHeading({super.key, this.subtitle = 'مساعدك الإسلامي الذكي'});
+  final String subtitle;
+  @override
+  Widget build(BuildContext context) => Column(
+        children: [
+          const MuslimMark(size: 76),
+          const SizedBox(height: 14),
+          Text('مسلم | م', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w900, letterSpacing: -.6)),
+          const SizedBox(height: 5),
+          Text(subtitle, style: const TextStyle(color: appMuted, fontWeight: FontWeight.w600)),
+        ],
+      );
+}
+
+class AuthGate extends StatefulWidget {
+  const AuthGate({super.key});
+  @override
+  State<AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<AuthGate> {
+  final ApiClient api = ApiClient();
+  bool checking = true;
+  bool signedIn = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _restore();
+  }
+
+  Future<void> _restore() async {
+    try {
+      if (await api.token != null) {
+        final me = await api.me();
+        final prefs = me['preferences'];
+        if (prefs is Map && prefs['theme'] is String) _applyTheme(prefs['theme'] as String);
+        signedIn = true;
+      }
+    } catch (_) {
+      await api.clearToken();
+    }
+    if (mounted) setState(() => checking = false);
+  }
+
+  void _applyTheme(String value) {
+    appThemeMode.value = switch (value) {
+      'light' => ThemeMode.light,
+      'system' => ThemeMode.system,
+      _ => ThemeMode.dark,
+    };
+  }
+
+  void _signedIn() {
+    if (mounted) setState(() => signedIn = true);
+  }
+
+  void _signedOut() {
+    if (mounted) setState(() => signedIn = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (checking) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    return signedIn
+        ? ChatPage(api: api, onLogout: _signedOut, onThemeChanged: _applyTheme)
+        : LoginPage(api: api, onSignedIn: _signedIn);
+  }
+}
+
+class LoginPage extends StatefulWidget {
+  const LoginPage({super.key, required this.api, required this.onSignedIn});
+  final ApiClient api;
+  final VoidCallback onSignedIn;
+  @override
+  State<LoginPage> createState() => _LoginPageState();
+}
+
+class _LoginPageState extends State<LoginPage> {
+  final _identifier = TextEditingController();
+  final _password = TextEditingController();
+  bool _busy = false;
+  bool _showPassword = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _identifier.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  Future<void> _login() async {
+    if (_identifier.text.trim().isEmpty || _password.text.isEmpty) {
+      setState(() => _error = 'أدخل اسم المستخدم أو البريد وكلمة المرور.');
+      return;
+    }
+    setState(() { _busy = true; _error = null; });
+    try {
+      await widget.api.login(_identifier.text.trim(), _password.text);
+      widget.onSignedIn();
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          body: SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(25, 30, 25, 28),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 440),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SizedBox(height: 24),
+                      const BrandHeading(subtitle: 'رفيقك في المعرفة والبحث الإسلامي'),
+                      const SizedBox(height: 66),
+                      Text('مرحباً بعودتك', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w900)),
+                      const SizedBox(height: 8),
+                      const Text('سجّل الدخول للعودة إلى محادثاتك ومكتبتك.', style: TextStyle(color: appMuted)),
+                      const SizedBox(height: 26),
+                      TextField(
+                        controller: _identifier,
+                        textDirection: TextDirection.ltr,
+                        textInputAction: TextInputAction.next,
+                        decoration: const InputDecoration(labelText: 'البريد الإلكتروني أو اسم المستخدم', prefixIcon: Icon(Icons.person_outline)),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: _password,
+                        obscureText: !_showPassword,
+                        onSubmitted: (_) => _login(),
+                        decoration: InputDecoration(
+                          labelText: 'كلمة المرور',
+                          prefixIcon: const Icon(Icons.lock_outline),
+                          suffixIcon: IconButton(onPressed: () => setState(() => _showPassword = !_showPassword), icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility)),
+                        ),
+                      ),
+                      if (_error != null) _ErrorBanner(_error!),
+                      if (_error != null && _error!.contains('تأكيد البريد'))
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton.icon(
+                            onPressed: () async {
+                              try {
+                                await widget.api.resendCode(_identifier.text.trim());
+                                if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم طلب إرسال رمز تحقق جديد.')));
+                              } catch (error) {
+                                if (mounted) setState(() => _error = error.toString());
+                              }
+                            },
+                            icon: const Icon(Icons.mark_email_read_outlined),
+                            label: const Text('إعادة إرسال رمز التحقق'),
+                          ),
+                        ),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ForgotPage(api: widget.api))),
+                          child: const Text('نسيت كلمة المرور؟'),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      PrimaryButton(label: _busy ? 'جارٍ تسجيل الدخول…' : 'تسجيل الدخول', busy: _busy, onPressed: _busy ? null : _login),
+                      const SizedBox(height: 16),
+                      Center(
+                        child: TextButton(
+                          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => RegisterPage(api: widget.api, onSignedIn: widget.onSignedIn))),
+                          child: const Text('إنشاء حساب جديد', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                        ),
+                      ),
+                      const SizedBox(height: 52),
+                      const LegalFooter(),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
+class RegisterPage extends StatefulWidget {
+  const RegisterPage({super.key, required this.api, required this.onSignedIn});
+  final ApiClient api;
+  final VoidCallback onSignedIn;
+  @override
+  State<RegisterPage> createState() => _RegisterPageState();
+}
+
+class _RegisterPageState extends State<RegisterPage> {
+  final _username = TextEditingController();
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+  final _confirm = TextEditingController();
+  final _invite = TextEditingController();
+  bool _busy = false;
+  bool _show = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _username.dispose(); _email.dispose(); _password.dispose(); _confirm.dispose(); _invite.dispose(); super.dispose();
+  }
+
+  Future<void> _register() async {
+    if (_username.text.trim().length < 3) return setError('اسم المستخدم يجب ألا يقل عن 3 أحرف.');
+    if (!_email.text.contains('@')) return setError('أدخل بريداً إلكترونياً صحيحاً.');
+    if (_password.text.length < 10 || !_password.text.contains(RegExp(r'\d'))) return setError('استخدم كلمة مرور من 10 أحرف على الأقل وتتضمن رقماً.');
+    if (_password.text != _confirm.text) return setError('كلمتا المرور غير متطابقتين.');
+    setState(() { _busy = true; _error = null; });
+    try {
+      await widget.api.register(username: _username.text.trim(), email: _email.text.trim(), password: _password.text, inviteCode: _invite.text.trim());
+      if (!mounted) return;
+      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => VerifyPage(api: widget.api, email: _email.text.trim(), onVerified: widget.onSignedIn)));
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void setError(String value) => setState(() => _error = value);
+
+  @override
+  Widget build(BuildContext context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          appBar: AppBar(title: const Text('إنشاء حساب'), leading: IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.arrow_forward))),
+          body: ListView(
+            padding: const EdgeInsets.fromLTRB(22, 12, 22, 32),
+            children: [
+              const BrandHeading(subtitle: 'أنشئ حسابك وابدأ رحلتك'),
+              const SizedBox(height: 32),
+              TextField(controller: _username, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'اسم المستخدم', prefixIcon: Icon(Icons.alternate_email))),
+              const SizedBox(height: 13),
+              TextField(controller: _email, textDirection: TextDirection.ltr, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'البريد الإلكتروني', prefixIcon: Icon(Icons.email_outlined))),
+              const SizedBox(height: 13),
+              TextField(controller: _password, obscureText: !_show, decoration: InputDecoration(labelText: 'كلمة المرور', prefixIcon: const Icon(Icons.lock_outline), suffixIcon: IconButton(onPressed: () => setState(() => _show = !_show), icon: Icon(_show ? Icons.visibility_off : Icons.visibility)))),
+              const SizedBox(height: 13),
+              TextField(controller: _confirm, obscureText: !_show, decoration: const InputDecoration(labelText: 'تأكيد كلمة المرور', prefixIcon: Icon(Icons.lock_reset_outlined))),
+              const SizedBox(height: 13),
+              TextField(controller: _invite, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'رمز دعوة (اختياري)', prefixIcon: Icon(Icons.card_giftcard_outlined))),
+              if (_error != null) _ErrorBanner(_error!),
+              const SizedBox(height: 18),
+              PrimaryButton(label: _busy ? 'جارٍ إنشاء الحساب…' : 'إنشاء الحساب وإرسال الرمز', busy: _busy, onPressed: _busy ? null : _register),
+              const SizedBox(height: 18),
+              const LegalFooter(),
+            ],
+          ),
+        ),
+      );
+}
+
+class VerifyPage extends StatefulWidget {
+  const VerifyPage({super.key, required this.api, required this.email, required this.onVerified});
+  final ApiClient api;
+  final String email;
+  final VoidCallback onVerified;
+  @override
+  State<VerifyPage> createState() => _VerifyPageState();
+}
+
+class _VerifyPageState extends State<VerifyPage> {
+  final _code = TextEditingController();
+  bool _busy = false;
+  bool _resending = false;
+  String? _error;
+
+  @override
+  void dispose() { _code.dispose(); super.dispose(); }
+
+  Future<void> _verify() async {
+    if (!RegExp(r'^\d{6}$').hasMatch(_code.text.trim())) { setState(() => _error = 'أدخل رمز التحقق المكوّن من 6 أرقام.'); return; }
+    setState(() { _busy = true; _error = null; });
+    try { await widget.api.verify(widget.email, _code.text.trim());
+      widget.onVerified();
+      if (mounted) Navigator.of(context).popUntil((route) => route.isFirst); }
+    catch (error) { if (mounted) setState(() => _error = error.toString()); }
+    finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  Future<void> _resend() async {
+    setState(() { _resending = true; _error = null; });
+    try { await widget.api.resendCode(widget.email); if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم طلب إرسال رمز جديد.'))); }
+    catch (error) { if (mounted) setState(() => _error = error.toString()); }
+    finally { if (mounted) setState(() => _resending = false); }
+  }
+
+  @override
+  Widget build(BuildContext context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          appBar: AppBar(title: const Text('تأكيد البريد')),
+          body: Center(child: SingleChildScrollView(padding: const EdgeInsets.all(24), child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 420), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Icon(Icons.mark_email_read_outlined, size: 68), const SizedBox(height: 22),
+            Text('تحقق من بريدك الإلكتروني', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w900)),
+            const SizedBox(height: 10), Text('أرسلنا رمزاً من 6 أرقام إلى ${widget.email}', textAlign: TextAlign.center, style: const TextStyle(color: appMuted)),
+            const SizedBox(height: 28), TextField(controller: _code, textDirection: TextDirection.ltr, keyboardType: TextInputType.number, maxLength: 6, textAlign: TextAlign.center, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900, letterSpacing: 10), decoration: const InputDecoration(hintText: '••••••', counterText: '')),
+            if (_error != null) _ErrorBanner(_error!), const SizedBox(height: 16),
+            PrimaryButton(label: _busy ? 'جارٍ التحقق…' : 'تأكيد الحساب', busy: _busy, onPressed: _busy ? null : _verify),
+            TextButton(onPressed: _resending ? null : _resend, child: Text(_resending ? 'جارٍ إعادة الإرسال…' : 'إعادة إرسال الرمز')),
+          ]))))),
+      );
+}
+
+class ForgotPage extends StatefulWidget {
+  const ForgotPage({super.key, required this.api});
+  final ApiClient api;
+  @override
+  State<ForgotPage> createState() => _ForgotPageState();
+}
+
+class _ForgotPageState extends State<ForgotPage> {
+  final _email = TextEditingController();
+  final _code = TextEditingController();
+  final _password = TextEditingController();
+  bool _sent = false;
+  bool _busy = false;
+  String? _error;
+  @override
+  void dispose() { _email.dispose(); _code.dispose(); _password.dispose(); super.dispose(); }
+
+  Future<void> _send() async {
+    setState(() { _busy = true; _error = null; });
+    try { await widget.api.forgot(_email.text.trim()); if (mounted) setState(() => _sent = true); }
+    catch (error) { if (mounted) setState(() => _error = error.toString()); }
+    finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  Future<void> _reset() async {
+    if (_password.text.length < 10 || !_password.text.contains(RegExp(r'\d'))) { setState(() => _error = 'كلمة المرور الجديدة يجب أن تتكون من 10 أحرف على الأقل وتتضمن رقماً.'); return; }
+    setState(() { _busy = true; _error = null; });
+    try {
+      await widget.api.resetPassword(_email.text.trim(), _code.text.trim(), _password.text);
+      if (mounted) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم تغيير كلمة المرور. سجل الدخول الآن.'))); Navigator.pop(context); }
+    } catch (error) { if (mounted) setState(() => _error = error.toString()); }
+    finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  @override
+  Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(appBar: AppBar(title: const Text('استعادة كلمة المرور')), body: ListView(padding: const EdgeInsets.all(22), children: [
+    const SizedBox(height: 20), const Icon(Icons.lock_reset_outlined, size: 64), const SizedBox(height: 24),
+    const Text('استعادة الحساب', textAlign: TextAlign.center, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
+    const SizedBox(height: 20), TextField(controller: _email, textDirection: TextDirection.ltr, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'البريد الإلكتروني')),
+    if (_sent) ...[const SizedBox(height: 12), TextField(controller: _code, textDirection: TextDirection.ltr, keyboardType: TextInputType.number, maxLength: 6, decoration: const InputDecoration(labelText: 'رمز التحقق')), TextField(controller: _password, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة المرور الجديدة'))],
+    if (_error != null) _ErrorBanner(_error!), const SizedBox(height: 18),
+    PrimaryButton(label: _busy ? 'جارٍ التنفيذ…' : (_sent ? 'تغيير كلمة المرور' : 'إرسال رمز الاستعادة'), busy: _busy, onPressed: _busy ? null : (_sent ? _reset : _send)),
+  ])));
+}
+
+class PrimaryButton extends StatelessWidget {
+  const PrimaryButton({super.key, required this.label, required this.onPressed, this.busy = false});
+  final String label;
+  final VoidCallback? onPressed;
+  final bool busy;
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: 54,
+        child: FilledButton(
+          onPressed: onPressed,
+          style: FilledButton.styleFrom(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)), textStyle: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+          child: busy ? const SizedBox(width: 21, height: 21, child: CircularProgressIndicator(strokeWidth: 2)) : Text(label),
+        ),
+      );
+}
+
+class _ErrorBanner extends StatelessWidget {
+  const _ErrorBanner(this.message);
+  final String message;
+  @override
+  Widget build(BuildContext context) => Container(margin: const EdgeInsets.only(top: 13), padding: const EdgeInsets.all(13), decoration: BoxDecoration(color: Colors.redAccent.withOpacity(.10), borderRadius: BorderRadius.circular(15), border: Border.all(color: Colors.redAccent.withOpacity(.25))), child: Text(message, style: const TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w600)));
+}
+
+class LegalFooter extends StatelessWidget {
+  const LegalFooter({super.key});
+  @override
+  Widget build(BuildContext context) => Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, children: [
+    TextButton(onPressed: () => openLegal(context, '/terms', 'شروط الاستخدام'), child: const Text('شروط الاستخدام', style: TextStyle(color: appMuted, fontSize: 12))),
+    const Text('•', style: TextStyle(color: appMuted)),
+    TextButton(onPressed: () => openLegal(context, '/privacy', 'سياسة الخصوصية'), child: const Text('سياسة الخصوصية', style: TextStyle(color: appMuted, fontSize: 12))),
+  ]);
+}
+
+Future<void> openLegal(BuildContext context, String path, String title) async {
+  final api = ApiClient();
+  final url = Uri.parse('${api.baseUrl}$path');
+  await Navigator.push(context, MaterialPageRoute(builder: (_) => LegalWebFallbackPage(url: url, title: title)));
+}
+
+class LegalWebFallbackPage extends StatelessWidget {
+  const LegalWebFallbackPage({super.key, required this.url, required this.title});
+  final Uri url;
+  final String title;
+  @override
+  Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(appBar: AppBar(title: Text(title)), body: Center(child: Padding(padding: const EdgeInsets.all(24), child: Column(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.privacy_tip_outlined, size: 54), const SizedBox(height: 14), const Text('افتح الصفحة القانونية من متصفحك لعرض النص الكامل.', textAlign: TextAlign.center), const SizedBox(height: 16), SelectableText(url.toString(), textAlign: TextAlign.center), const SizedBox(height: 10), FilledButton.icon(onPressed: () async { await launchExternal(url); }, icon: const Icon(Icons.open_in_new), label: const Text('فتح الصفحة'))])))));
+}
+
+Future<void> launchExternal(Uri uri) async {
+  // The app uses a system browser for its hosted privacy and terms documents.
+  // url_launcher is imported by chat_page.dart and re-exported there.
+  await launchUrl(uri, mode: LaunchMode.externalApplication);
+}

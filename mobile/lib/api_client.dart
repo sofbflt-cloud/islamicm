@@ -1,0 +1,168 @@
+import 'dart:convert';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
+
+class ApiClient {
+  ApiClient({http.Client? client, String? baseUrl})
+      : _client = client ?? http.Client(),
+        baseUrl = (baseUrl ?? const String.fromEnvironment(
+          'API_BASE_URL',
+          defaultValue: 'https://qaf-islamic-api.mouhamed-support.workers.dev',
+        )).replaceAll(RegExp(r'/+$'), '');
+
+  final http.Client _client;
+  final String baseUrl;
+  static const FlutterSecureStorage _storage = FlutterSecureStorage();
+  static const String _tokenKey = 'muslim_access_token_v1';
+
+  Future<String?> get token => _storage.read(key: _tokenKey);
+  Future<void> saveToken(String value) => _storage.write(key: _tokenKey, value: value);
+  Future<void> clearToken() => _storage.delete(key: _tokenKey);
+
+  Future<Map<String, dynamic>> request(
+    String path, {
+    String method = 'GET',
+    Map<String, dynamic>? body,
+    bool auth = false,
+  }) async {
+    if (baseUrl.isEmpty) throw const ApiException('عنوان الخادم غير مضبوط.');
+    final uri = Uri.parse('$baseUrl$path');
+    final headers = <String, String>{
+      'content-type': 'application/json',
+      'accept': 'application/json',
+    };
+    if (auth) {
+      final value = await token;
+      if (value != null && value.isNotEmpty) headers['authorization'] = 'Bearer $value';
+    }
+
+    final encoded = jsonEncode(body ?? <String, dynamic>{});
+    late http.Response response;
+    try {
+      switch (method.toUpperCase()) {
+        case 'POST':
+          response = await _client.post(uri, headers: headers, body: encoded).timeout(const Duration(seconds: 90));
+          break;
+        case 'PATCH':
+          response = await _client.patch(uri, headers: headers, body: encoded).timeout(const Duration(seconds: 45));
+          break;
+        case 'PUT':
+          response = await _client.put(uri, headers: headers, body: encoded).timeout(const Duration(seconds: 45));
+          break;
+        case 'DELETE':
+          response = await _client.delete(uri, headers: headers).timeout(const Duration(seconds: 45));
+          break;
+        default:
+          response = await _client.get(uri, headers: headers).timeout(const Duration(seconds: 30));
+      }
+    } on http.ClientException {
+      throw const ApiException('تعذر الاتصال بالخادم. تحقق من الإنترنت وحاول مجدداً.');
+    } on FormatException {
+      throw const ApiException('تعذر قراءة استجابة الخادم.');
+    }
+
+    Map<String, dynamic> data;
+    try {
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      data = decoded is Map<String, dynamic> ? decoded : <String, dynamic>{};
+    } catch (_) {
+      data = <String, dynamic>{};
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300 || data['ok'] == false) {
+      final error = data['error'];
+      final message = error is Map ? error['message'] : (error is String ? error : null);
+      throw ApiException(message?.toString() ?? 'حدث خطأ في الاتصال (${response.statusCode}).');
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> register({
+    required String username,
+    required String email,
+    required String password,
+    String inviteCode = '',
+  }) => request('/api/auth/register', method: 'POST', body: {
+        'username': username,
+        'email': email,
+        'password': password,
+        'invite_code': inviteCode,
+      });
+
+  Future<Map<String, dynamic>> verify(String email, String code) async {
+    final data = await request('/api/auth/verify', method: 'POST', body: {'email': email, 'code': code});
+    final value = data['token'];
+    if (value is String) await saveToken(value);
+    return data;
+  }
+
+  Future<Map<String, dynamic>> login(String identifier, String password) async {
+    final data = await request('/api/auth/login', method: 'POST', body: {
+      'identifier': identifier,
+      'password': password,
+    });
+    final value = data['token'];
+    if (value is String) await saveToken(value);
+    return data;
+  }
+
+  Future<Map<String, dynamic>> me() => request('/api/me', auth: true);
+  Future<Map<String, dynamic>> config() => request('/api/config', auth: true);
+  Future<Map<String, dynamic>> sources() => request('/api/sources', auth: true);
+
+  Future<Map<String, dynamic>> chat(
+    String message, {
+    String? conversationId,
+    Map<String, dynamic>? image,
+  }) => request('/api/chat', method: 'POST', auth: true, body: {
+        'message': message,
+        if (conversationId != null) 'conversation_id': conversationId,
+        if (image != null) 'image': image,
+      });
+
+  Future<Map<String, dynamic>> conversations() => request('/api/conversations', auth: true);
+  Future<Map<String, dynamic>> conversation(String id) => request('/api/conversations/$id', auth: true);
+  Future<void> clearHistory() async {
+    await request('/api/history', method: 'DELETE', auth: true);
+  }
+  Future<void> deleteConversation(String id) async {
+    await request('/api/conversations/$id', method: 'DELETE', auth: true);
+  }
+
+  Future<Map<String, dynamic>> updatePreferences(Map<String, dynamic> values) =>
+      request('/api/preferences', method: 'PATCH', auth: true, body: values);
+
+  Future<Map<String, dynamic>> resendCode(String email) =>
+      request('/api/auth/resend', method: 'POST', body: {'email': email});
+  Future<Map<String, dynamic>> forgot(String email) =>
+      request('/api/auth/forgot', method: 'POST', body: {'email': email});
+  Future<Map<String, dynamic>> resetPassword(String email, String code, String password) =>
+      request('/api/auth/reset', method: 'POST', body: {
+        'email': email,
+        'code': code,
+        'password': password,
+      });
+
+  Future<Map<String, dynamic>> feedback(int rating, String note) =>
+      request('/api/feedback', method: 'POST', auth: true, body: {'rating': rating, 'note': note});
+
+  Future<void> deleteAccount() async {
+    await request('/api/auth/account', method: 'DELETE', auth: true);
+    await clearToken();
+  }
+
+  Future<void> logout() async {
+    try {
+      await request('/api/auth/logout', method: 'POST', auth: true);
+    } finally {
+      await clearToken();
+    }
+  }
+}
+
+class ApiException implements Exception {
+  const ApiException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
