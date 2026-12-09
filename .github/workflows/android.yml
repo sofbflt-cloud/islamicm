@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   worker:
@@ -23,8 +23,21 @@ jobs:
           cat release/source-chunks/part-* | base64 --decode > release/muslim-islamic-ai-source.tar.xz
           echo "$(cat release/source-chunks/SHA256SUMS)" | sha256sum --check
           tar -xJf release/muslim-islamic-ai-source.tar.xz -C .
+      - name: Correct archived VerifyPage syntax
+        run: python3 release/patches/fix_verify_page.py mobile/lib/main.dart
       - name: Preserve existing auth data namespace
         run: python3 release/patches/preserve_existing_auth_namespace.py worker/src.js
+      - name: Publish regular source directories to GitHub
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add mobile worker scripts README_AR.md DESIGN_REFERENCE_AR.md
+          if ! git diff --cached --quiet; then
+            git commit -m "Add Flutter and Cloudflare Worker source directories"
+            git push origin HEAD:main
+          else
+            echo "Source files are already published."
+          fi
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
