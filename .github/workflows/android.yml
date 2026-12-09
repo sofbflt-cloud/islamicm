@@ -23,6 +23,8 @@ jobs:
           cat release/source-chunks/part-* | base64 --decode > release/muslim-islamic-ai-source.tar.xz
           echo "$(cat release/source-chunks/SHA256SUMS)" | sha256sum --check
           tar -xJf release/muslim-islamic-ai-source.tar.xz -C .
+      - name: Preserve existing auth data namespace
+        run: python3 release/patches/preserve_existing_auth_namespace.py worker/src.js
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -45,6 +47,8 @@ jobs:
           tar -xJf release/muslim-islamic-ai-source.tar.xz -C .
       - name: Correct archived VerifyPage syntax
         run: python3 release/patches/fix_verify_page.py mobile/lib/main.dart
+      - name: Preserve existing auth data namespace
+        run: python3 release/patches/preserve_existing_auth_namespace.py worker/src.js
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -53,6 +57,8 @@ jobs:
       - name: Generate Android platform shell
         working-directory: mobile
         run: flutter create --platforms=android --org com.mouhamed --project-name muslim_ai --no-pub .
+      - name: Remove generated starter test for the old template app
+        run: rm -f mobile/test/widget_test.dart
       - name: Apply Android label and permissions
         run: python3 scripts/configure_android.py
       - name: Install dependencies
