@@ -43,6 +43,8 @@ jobs:
           cat release/source-chunks/part-* | base64 --decode > release/muslim-islamic-ai-source.tar.xz
           echo "$(cat release/source-chunks/SHA256SUMS)" | sha256sum --check
           tar -xJf release/muslim-islamic-ai-source.tar.xz -C .
+      - name: Correct archived VerifyPage syntax
+        run: python3 release/patches/fix_verify_page.py mobile/lib/main.dart
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
