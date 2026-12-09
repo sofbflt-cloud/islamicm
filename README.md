@@ -1,30 +1,36 @@
 # مسلم | م — Muslim AI
 
-Arabic-first Islamic AI assistant for Android, built with Flutter and a Cloudflare Workers backend.
+تطبيق مساعد إسلامي باللغة العربية، بواجهة Android مبنية باستخدام Flutter وخدمات خلفية على Cloudflare.
 
-**Developer:** Mohammed (@mouhamed_ma)  
-**Support:** mouhamed.support@gmail.com  
-**Telegram:** https://t.me/quran_maa
+**المطور:** محمد (@mouhamed_ma)  
+**البريد:** mouhamed.support@gmail.com  
+**Telegram:** https://t.me/quran_maa  
+**Instagram:** https://www.instagram.com/mohaa_raaa?avpt=MXJ6NzNjbXhndGZsNw==  
+**TikTok:** https://www.tiktok.com/@moha_maaa
 
-## Source package
+## الوثائق القانونية
 
-The full source archive is published in this repository as `release/muslim-islamic-ai-source.tar.gz`. It includes:
-- Flutter Android app
-- Cloudflare Worker API and Durable Objects SQLite storage
-- Arabic privacy policy and terms of use
-- Android build workflow and configuration
-- Worker smoke tests
+- سياسة الخصوصية: https://muslim-legal-pages.mouhamed-support.workers.dev/privacy
+- شروط الاستخدام: https://muslim-legal-pages.mouhamed-support.workers.dev/terms
+- [نسخة سياسة الخصوصية داخل المستودع](PRIVACY_POLICY_AR.md)
+- [نسخة شروط الاستخدام داخل المستودع](TERMS_OF_USE_AR.md)
 
 ## Backend
 
-- API: https://qaf-islamic-api.mouhamed-support.workers.dev
-- Privacy: https://qaf-islamic-api.mouhamed-support.workers.dev/privacy
-- Terms: https://qaf-islamic-api.mouhamed-support.workers.dev/terms
+- API Worker: https://qaf-islamic-api.mouhamed-support.workers.dev
+- Pages Worker: `muslim-legal-pages` في حساب Cloudflare MOUHAMED.
 
-## Important
+## التشغيل والأمان
 
-Do not commit API keys, SMTP credentials, Android signing files, or real user data. Configure secrets in Cloudflare Worker settings only.
+- لا تحفظ مفاتيح OpenAI أو Qaf أو SMTP أو مفاتيح التوقيع في GitHub أو داخل APK.
+- خزّن المفاتيح في Cloudflare Worker Secrets فقط.
+- لا يحتوي التطبيق على شاشة Pro أو اشتراكات أو عداد استخدام يفرضه التطبيق.
+- قد يفرض مزود الذكاء الاصطناعي أو الاستضافة قيود استخدام أو تكاليف خارج التطبيق؛ لذلك لا تعني مجانية التطبيق أن واجهات API غير محدودة لدى مزود الخدمة.
 
-This app does not impose in-app Pro subscriptions or usage counters. External AI and infrastructure providers can still impose their own usage limits and charges.
+## حالة التسليم
 
-See the Arabic documentation in the source archive for setup and known limitations.
+يتضمن هذا المستودع حالياً صفحة المشروع والوثائق القانونية. حزمة السورس الكاملة (Flutter + Cloudflare Worker + الاختبارات + إعداد Android) أُرفقت كأرشيف مستقل في التسليم الحالي، ولم تُرفع بعد كملفات مصدرية إلى هذا المستودع. لا تستخدم هذا المستودع وحده باعتباره إصدار Android نهائياً قبل إضافة الأرشيف وتشغيل Android CI.
+
+## ملاحظات الدقة
+
+المعرفة الإسلامية في التطبيق تعتمد على البحث والاسترجاع من مصادر موثوقة عند توافرها، وليست تدريباً تلقائياً مستمراً للنموذج. يجب التحقق من الآيات والأحاديث والأحكام والمراجع، ولا يعد الرد الآلي فتوى شرعية.
