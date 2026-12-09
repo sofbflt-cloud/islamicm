@@ -1,0 +1,79 @@
+name: Backend checks and Android APK
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  worker:
+    name: Cloudflare Worker checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Reconstruct and extract source archive
+        run: |
+          cat release/source-chunks/part-* | base64 --decode > release/muslim-islamic-ai-source.tar.xz
+          echo "$(cat release/source-chunks/SHA256SUMS)" | sha256sum --check
+          tar -xJf release/muslim-islamic-ai-source.tar.xz -C .
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check and test Worker
+        working-directory: worker
+        run: npm test
+
+  android:
+    name: Flutter analysis, tests and APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Reconstruct and extract source archive
+        run: |
+          cat release/source-chunks/part-* | base64 --decode > release/muslim-islamic-ai-source.tar.xz
+          echo "$(cat release/source-chunks/SHA256SUMS)" | sha256sum --check
+          tar -xJf release/muslim-islamic-ai-source.tar.xz -C .
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate Android platform shell
+        working-directory: mobile
+        run: flutter create --platforms=android --org com.mouhamed --project-name muslim_ai --no-pub .
+      - name: Apply Android label and permissions
+        run: python3 scripts/configure_android.py
+      - name: Install dependencies
+        working-directory: mobile
+        run: flutter pub get
+      - name: Format Dart sources
+        working-directory: mobile
+        run: dart format lib test
+      - name: Static analysis
+        working-directory: mobile
+        run: flutter analyze
+      - name: Widget tests
+        working-directory: mobile
+        run: flutter test --reporter expanded
+      - name: Build release APK
+        working-directory: mobile
+        run: >-
+          flutter build apk --release
+          --dart-define=API_BASE_URL=https://qaf-islamic-api.mouhamed-support.workers.dev
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: muslim-islamic-ai-android
+          path: mobile/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
