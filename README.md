@@ -1,6 +1,6 @@
 # مسلم | م — Muslim AI
 
-تطبيق مساعد إسلامي باللغة العربية، بواجهة Android مبنية باستخدام Flutter وخدمات خلفية على Cloudflare.
+مساعد إسلامي باللغة العربية بواجهة Android مبنية باستخدام Flutter وخدمات خلفية على Cloudflare.
 
 **المطور:** محمد (@mouhamed_ma)  
 **البريد:** mouhamed.support@gmail.com  
@@ -10,27 +10,46 @@
 
 ## الوثائق القانونية
 
-- سياسة الخصوصية: https://muslim-legal-pages.mouhamed-support.workers.dev/privacy
-- شروط الاستخدام: https://muslim-legal-pages.mouhamed-support.workers.dev/terms
-- [نسخة سياسة الخصوصية داخل المستودع](PRIVACY_POLICY_AR.md)
-- [نسخة شروط الاستخدام داخل المستودع](TERMS_OF_USE_AR.md)
+- سياسة الخصوصية: https://qaf-islamic-api.mouhamed-support.workers.dev/privacy
+- شروط الاستخدام: https://qaf-islamic-api.mouhamed-support.workers.dev/terms
+- [سياسة الخصوصية داخل المستودع](PRIVACY_POLICY_AR.md)
+- [شروط الاستخدام داخل المستودع](TERMS_OF_USE_AR.md)
 
-## Backend
+## استعادة السورس الكامل
+
+حزمة Flutter والـCloudflare Worker والاختبارات مضغوطة إلى أرشيف XZ ومقسمة إلى أجزاء Base64 داخل `release/source-chunks/` لتجاوز حد حجم ملفات GitHub Contents.
+
+من Linux أو macOS:
+
+```bash
+cat release/source-chunks/part-* | base64 --decode > release/muslim-islamic-ai-source.tar.xz
+sha256sum --check release/source-chunks/SHA256SUMS
+mkdir -p source
+tar -xJf release/muslim-islamic-ai-source.tar.xz -C source
+```
+
+راجع [دليل الاستعادة والبناء بالعربية](release/BUILD_FROM_REPOSITORY_AR.md).
+
+## البناء والتحقق
+
+ملف GitHub Actions في `.github/workflows/android.yml` يعيد تكوين الأرشيف ويشغّل اختبارات Worker، ثم يثبت Flutter ويشغّل التحليل والاختبارات ويبني APK إصدار Android. عند نجاح البناء يُرفع APK كـWorkflow Artifact باسم `muslim-islamic-ai-android` في تبويب Actions.
+
+## Backend وQaf
 
 - API Worker: https://qaf-islamic-api.mouhamed-support.workers.dev
-- Pages Worker: `muslim-legal-pages` في حساب Cloudflare MOUHAMED.
+- Qaf API Base URL: `https://api.qaf.ai/v1`
+- وضع Qaf: `search`
+- يستخدم تكامل Qaf البحث والاسترجاع عن المقاطع والمراجع، ثم يمرر السياق المسترجع إلى نموذج الإجابة (RAG). هذا لا يعني تدريباً مستمراً أو ذاتياً للنموذج.
 
-## التشغيل والأمان
+يتم تخزين مفاتيح OpenAI وQaf وبيانات SMTP في Cloudflare Worker Secrets فقط، ولا تُضمّن في التطبيق أو هذا المستودع.
 
-- لا تحفظ مفاتيح OpenAI أو Qaf أو SMTP أو مفاتيح التوقيع في GitHub أو داخل APK.
-- خزّن المفاتيح في Cloudflare Worker Secrets فقط.
-- لا يحتوي التطبيق على شاشة Pro أو اشتراكات أو عداد استخدام يفرضه التطبيق.
-- قد يفرض مزود الذكاء الاصطناعي أو الاستضافة قيود استخدام أو تكاليف خارج التطبيق؛ لذلك لا تعني مجانية التطبيق أن واجهات API غير محدودة لدى مزود الخدمة.
+## الخصوصية والأمان
 
-## حالة التسليم
+- التسجيل بالبريد الإلكتروني وكلمة المرور والتحقق برمز OTP.
+- لا يتم إرسال كلمات المرور الخام إلى قاعدة البيانات؛ يتم اشتقاق تجزئة كلمة المرور وإدارة الجلسات من الخادم.
+- لا تضع مفاتيح API أو كلمات مرور البريد أو مفاتيح التوقيع داخل Git أو APK.
+- لا يفرض التطبيق اشتراك Pro أو عداد استخدام داخل التطبيق. لكن مزودي API والاستضافة والبريد قد يفرضون حدوداً أو تكاليف خارج سيطرة التطبيق.
 
-يتضمن هذا المستودع حالياً صفحة المشروع والوثائق القانونية. حزمة السورس الكاملة (Flutter + Cloudflare Worker + الاختبارات + إعداد Android) أُرفقت كأرشيف مستقل في التسليم الحالي، ولم تُرفع بعد كملفات مصدرية إلى هذا المستودع. لا تستخدم هذا المستودع وحده باعتباره إصدار Android نهائياً قبل إضافة الأرشيف وتشغيل Android CI.
+## الملاحظات
 
-## ملاحظات الدقة
-
-المعرفة الإسلامية في التطبيق تعتمد على البحث والاسترجاع من مصادر موثوقة عند توافرها، وليست تدريباً تلقائياً مستمراً للنموذج. يجب التحقق من الآيات والأحاديث والأحكام والمراجع، ولا يعد الرد الآلي فتوى شرعية.
+الإجابات الدينية آلية وتحتاج إلى التحقق من النصوص والمراجع والسياق، ولا تمثل فتوى شرعية. يمكن أن تختلف النتائج باختلاف المصادر وتوفرها.
