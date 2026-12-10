@@ -133,7 +133,7 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Future<void> _editAvatar() async {
-    final source = await showModalBottomSheet<ImageSource>(
+    final choice = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
       builder: (context) => SafeArea(
@@ -145,12 +145,12 @@ class _ProfilePageState extends State<ProfilePage> {
               ListTile(
                 leading: const Icon(Icons.photo_library_outlined),
                 title: const Text('اختيار صورة من المعرض'),
-                onTap: () => Navigator.pop(context, ImageSource.gallery),
+                onTap: () => Navigator.pop(context, 'gallery'),
               ),
               ListTile(
                 leading: const Icon(Icons.camera_alt_outlined),
                 title: const Text('التقاط صورة بالكاميرا'),
-                onTap: () => Navigator.pop(context, ImageSource.camera),
+                onTap: () => Navigator.pop(context, 'camera'),
               ),
               if (_avatarData.isNotEmpty)
                 ListTile(
@@ -160,7 +160,7 @@ class _ProfilePageState extends State<ProfilePage> {
                     'إزالة الصورة الحالية',
                     style: TextStyle(color: Colors.redAccent),
                   ),
-                  onTap: () => Navigator.pop(context, null),
+                  onTap: () => Navigator.pop(context, 'remove'),
                 ),
             ],
           ),
@@ -168,13 +168,17 @@ class _ProfilePageState extends State<ProfilePage> {
       ),
     );
 
-    if (source == null) {
-      // A null choice is also the bottom-sheet cancel result; only clear when
-      // the explicit remove action was selected.
+    if (choice == 'remove') {
+      setState(() => _avatarData = '');
       return;
     }
-    await _chooseAvatar(source);
+    if (choice == 'gallery') {
+      await _chooseAvatar(ImageSource.gallery);
+    } else if (choice == 'camera') {
+      await _chooseAvatar(ImageSource.camera);
+    }
   }
+
 
   Future<void> _save() async {
     final displayName = _displayName.text.trim();
