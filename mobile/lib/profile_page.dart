@@ -333,9 +333,9 @@ class _ProfilePageState extends State<ProfilePage> {
                               encodedImage: _avatarData,
                               radius: 54,
                             ),
-                            Positioned(
+                            PositionedDirectional(
                               bottom: 0,
-                              left: 0,
+                              end: 0,
                               child: Container(
                                 width: 34,
                                 height: 34,
@@ -453,7 +453,11 @@ class _ProfilePageState extends State<ProfilePage> {
                           ListTile(
                             leading: const Icon(Icons.card_giftcard_outlined),
                             title: const Text('بطاقة دعوة صديق'),
-                            trailing: const Icon(Icons.chevron_left_rounded),
+                            trailing: Icon(
+                              Directionality.of(context) == TextDirection.rtl
+                                  ? Icons.chevron_left_rounded
+                                  : Icons.chevron_right_rounded,
+                            ),
                             onTap: () => Navigator.push(
                               context,
                               MaterialPageRoute(

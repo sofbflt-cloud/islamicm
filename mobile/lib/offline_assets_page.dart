@@ -597,7 +597,7 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
                           ],
                         )),
                     Align(
-                      alignment: Alignment.centerLeft,
+                      alignment: AlignmentDirectional.centerStart,
                       child: TextButton.icon(
                         onPressed: busy ? null : _deleteLibrary,
                         icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
@@ -850,7 +850,7 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
                     ),
                   if (downloaded)
                     Align(
-                      alignment: Alignment.centerLeft,
+                      alignment: AlignmentDirectional.centerStart,
                       child: TextButton.icon(
                         onPressed: _modelBusy ? null : _deleteModel,
                         icon: const Icon(Icons.delete_outline_rounded, size: 18, color: const Color(0xFF9B9BA2)),
@@ -943,4 +943,3 @@ class _OfflineNoteLine extends StatelessWidget {
         ),
       );
 }
-

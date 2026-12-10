@@ -164,6 +164,33 @@ class MuslimApp extends StatelessWidget {
           side: const BorderSide(color: appLine, width: .65),
         ),
       ),
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: <TargetPlatform, PageTransitionsBuilder>{
+          TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
+          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.linux: FadeForwardsPageTransitionsBuilder(),
+          TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.windows: FadeForwardsPageTransitionsBuilder(),
+        },
+      ),
+      progressIndicatorTheme: const ProgressIndicatorThemeData(
+        color: Colors.white,
+        linearTrackColor: appPanel2,
+        circularTrackColor: appPanel2,
+        refreshBackgroundColor: appPanel,
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: appPanel,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        titleTextStyle: const TextStyle(color: foreground, fontSize: 20, fontWeight: FontWeight.w800),
+        contentTextStyle: const TextStyle(color: appMuted, fontSize: 15, height: 1.6),
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: appPanel,
+        surfaceTintColor: Colors.transparent,
+        showDragHandle: true,
+      ),
       chipTheme: base.chipTheme.copyWith(
         backgroundColor: appPanel2,
         selectedColor: const Color(0xFF303034),

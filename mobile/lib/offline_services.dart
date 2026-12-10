@@ -646,6 +646,9 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
     );
 
     Directory? staging;
+    Directory? installed;
+    Directory? backup;
+    var replacedInstalled = false;
     try {
       final archiveFile = await _libraryArchiveFile;
       if (!await archiveFile.exists() || await archiveFile.length() < 100) {
@@ -704,7 +707,7 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
         );
       }
 
-      final installed = await _libraryDirectory;
+      installed = await _libraryDirectory;
       final stagedSpecsForInstall = stagedSpecs
           .map((item) => _SqliteTableSpec(
                 databasePath: item.databasePath.replaceFirst(staging!.path, installed.path),
@@ -728,34 +731,23 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
         flush: true,
       );
 
-      final backup = Directory(p.join(support.path, 'shamela-backup'));
-      if (await backup.exists()) await backup.delete(recursive: true);
+      backup = Directory(p.join(support.path, 'shamela-backup'));
+      if (await backup!.exists()) await backup!.delete(recursive: true);
       final hadInstalledLibrary = await installed.exists();
-      if (hadInstalledLibrary) await installed.rename(backup.path);
+      if (hadInstalledLibrary) await installed.rename(backup!.path);
 
       try {
         await staging.rename(installed.path);
+        replacedInstalled = true;
       } catch (_) {
-        if (hadInstalledLibrary && await backup.exists() && !await installed.exists()) {
-          await backup.rename(installed.path);
-        }
-        rethrow;
-      }
-
-      if (await backup.exists()) await backup.delete(recursive: true);
-      if (await installed.exists()) await installed.rename(backup.path);
-
-      try {
-        await staging.rename(installed.path);
-      } catch (_) {
-        if (await backup.exists() && !await installed.exists()) {
-          await backup.rename(installed.path);
+        if (hadInstalledLibrary && await backup!.exists() && !await installed.exists()) {
+          await backup!.rename(installed.path);
         }
         rethrow;
       }
 
       final newSpecs = stagedSpecs
-          .map((item) => _SqliteTableSpec(
+        .map((item) => _SqliteTableSpec(
                 databasePath: item.databasePath.replaceFirst(staging!.path, installed.path),
                 databaseName: item.databaseName,
                 table: item.table,
@@ -776,7 +768,7 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
         flush: true,
       );
 
-      if (await backup.exists()) await backup.delete(recursive: true);
+      if (await backup!.exists()) await backup!.delete(recursive: true);
       if (await archiveFile.exists()) await archiveFile.delete();
       await FileDownloader().database.deleteRecordWithId(_libraryTaskId);
       downloadState.value = const OfflineLibraryDownloadState(
@@ -788,6 +780,17 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
     } catch (error) {
       if (staging != null && await staging.exists()) {
         try { await staging.delete(recursive: true); } catch (_) {}
+      }
+      if (replacedInstalled && installed != null && await installed!.exists()) {
+        try {
+          await installed!.delete(recursive: true);
+          if (backup != null && await backup!.exists()) {
+            await backup!.rename(installed!.path);
+          }
+        } catch (_) {
+          // Keep the original error visible; the next refresh will expose
+          // the incomplete state instead of claiming a successful install.
+        }
       }
       downloadState.value = OfflineLibraryDownloadState(
         status: TaskStatus.complete,
@@ -1449,6 +1452,17 @@ class OfflineModelService with WidgetsBindingObserver {
 
     final record = await FileDownloader().database.recordForId(_downloadTaskId);
     if (record != null) {
+      if (record.status == TaskStatus.complete) {
+        // A native download can report complete even when the file was
+        // truncated or replaced by an HTML error page. Do not expose that
+        // terminal record as a successful model download.
+        await FileDownloader().database.deleteRecordWithId(_downloadTaskId);
+        downloadState.value = const OfflineModelDownloadState(
+          status: TaskStatus.failed,
+          error: 'اكتمل التنزيل لكن ملف النموذج غير صالح. أعد المحاولة.',
+        );
+        return;
+      }
       final task = await FileDownloader().taskForId(_downloadTaskId);
       final expected = task is DownloadTask ? await task.expectedFileSize() : -1;
       final expectedBytes = expected > 0 ? expected : null;
@@ -1537,6 +1551,7 @@ class OfflineModelService with WidgetsBindingObserver {
       return;
     }
     if (await file.exists()) await file.delete();
+    await FileDownloader().database.deleteRecordWithId(_downloadTaskId);
     downloadState.value = const OfflineModelDownloadState(
       status: TaskStatus.failed,
       error: 'اكتمل اتصال التنزيل لكن الملف لا يحتوي نموذج GGUF صالحاً. أعد المحاولة.',
@@ -1783,12 +1798,6 @@ class OfflineModelService with WidgetsBindingObserver {
     required List<OfflineLibraryHit> references,
     List<Map<String, String>> history = const [],
   }) async* {
-    final controller = _controller;
-    if (!await isLoaded || controller == null) {
-      throw const OfflineAssetException(
-        'النموذج المحلي غير محمّل. افتح صفحة المكتبة واضغط تشغيل النموذج أولاً.',
-      );
-    }
     if (_unloading) {
       throw const OfflineAssetException('النموذج قيد الإيقاف حالياً. انتظر ثم حاول مجدداً.');
     }
@@ -1796,9 +1805,19 @@ class OfflineModelService with WidgetsBindingObserver {
       throw const OfflineAssetException('النموذج يعالج سؤالاً آخر بالفعل. انتظر انتهاء الإجابة الحالية.');
     }
 
+    // Claim the native controller before the asynchronous loaded-state check.
+    // Otherwise unload() can observe _generating == false and dispose the
+    // controller in the gap before generation starts, which can crash JNI.
     _generating = true;
     _generationFinished = Completer<void>();
     try {
+      final controller = _controller;
+      if (!await isLoaded || controller == null) {
+        throw const OfflineAssetException(
+          'النموذج المحلي غير محمّل. افتح صفحة المكتبة واضغط تشغيل النموذج أولاً.',
+        );
+      }
+
       final libraryContext = references.isEmpty
           ? 'لم يتم العثور على مقاطع من المكتبة المحلية لهذا السؤال.'
           : references
@@ -1939,4 +1958,3 @@ class OfflineModelService with WidgetsBindingObserver {
     downloadState.value = const OfflineModelDownloadState();
   }
 }
-
