@@ -55,7 +55,21 @@ Future<Map<String, dynamic>> _authenticateWithGoogle(
   if (!GoogleSignIn.instance.supportsAuthenticate()) {
     throw const ApiException('تسجيل Google غير مدعوم على هذا الجهاز.');
   }
-  final account = await GoogleSignIn.instance.authenticate();
+  GoogleSignInAccount account;
+  try {
+    account = await GoogleSignIn.instance.authenticate();
+  } on GoogleSignInException catch (error) {
+    // Credential Manager can retain an old Google account relationship.
+    // Recover from its specific re-authentication failure by clearing that
+    // Google session once, then retrying the account picker.
+    final description = error.description?.toLowerCase() ?? '';
+    if (error.code != GoogleSignInExceptionCode.canceled ||
+        !description.contains('account reauth failed')) {
+      rethrow;
+    }
+    await GoogleSignIn.instance.signOut();
+    account = await GoogleSignIn.instance.authenticate();
+  }
   final idToken = account.authentication.idToken;
   if (idToken == null || idToken.isEmpty) {
     throw const ApiException('لم يصل رمز هوية Google. تحقق من إعداد OAuth ثم حاول مجدداً.');
