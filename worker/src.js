@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { connect } from 'cloudflare:sockets';
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const AUTH_OBJECT_NAME = 'qaf-auth-directory-v1';
 const OPENAI_KEYS = ['OPENAI_API_KEY_1', 'OPENAI_API_KEY_2', 'OPENAI_API_KEY_3', 'OPENAI_API_KEY_4', 'OPENAI_API_KEY_5'];
 const QAF_KEYS = ['QAF_API_KEY_1', 'QAF_API_KEY_2'];
