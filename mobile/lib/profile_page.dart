@@ -543,7 +543,7 @@ class DeveloperIdentityPage extends StatelessWidget {
     ];
 
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: Directionality.of(context),
       child: Scaffold(
         appBar: AppBar(title: const Text('هوية المطوّر')),
         body: ListView(
