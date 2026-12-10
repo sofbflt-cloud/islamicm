@@ -1435,7 +1435,7 @@ export class QafUserData extends DurableObject {
   }
 
   listCommunityPosts(viewerId, options = {}) {
-    const limit = Math.max(1, Math.min(50, Number(options.limit) || 20));
+    const limit = Math.max(1, Math.min(50, Math.trunc(Number(options.limit) || 20)));
     const where = [
       'p.is_archived = 0',
       "(p.visibility = 'public' OR p.author_id = ? OR (p.visibility = 'followers' AND EXISTS (SELECT 1 FROM community_follows f WHERE f.follower_id = ? AND f.following_id = p.author_id)))"
@@ -1534,7 +1534,13 @@ export class QafUserData extends DurableObject {
 
   communityProfileStats(profileId, viewerId) {
     const profile = this.ctx.storage.sql.exec(
-      'SELECT COUNT(*) AS posts_count FROM community_posts WHERE author_id = ? AND is_archived = 0', profileId
+      `SELECT COUNT(*) AS posts_count FROM community_posts p
+       WHERE p.author_id = ? AND p.is_archived = 0
+       AND (p.visibility = 'public' OR p.author_id = ? OR
+         (p.visibility = 'followers' AND EXISTS (
+           SELECT 1 FROM community_follows f WHERE f.follower_id = ? AND f.following_id = p.author_id
+         )))`,
+      profileId, viewerId, viewerId
     ).one();
     const followers = this.ctx.storage.sql.exec(
       'SELECT COUNT(*) AS total FROM community_follows WHERE following_id = ?', profileId
@@ -1605,7 +1611,7 @@ export class QafUserData extends DurableObject {
   listSavedCommunityPosts(userId, limit = 30) {
     const ids = this.ctx.storage.sql.exec(
       'SELECT post_id FROM community_saved_posts WHERE user_id = ? ORDER BY created_at DESC LIMIT ?',
-      userId, Math.max(1, Math.min(50, Number(limit) || 30))
+      userId, Math.max(1, Math.min(50, Math.trunc(Number(limit) || 30)))
     ).toArray();
     const results = [];
     for (const item of ids) results.push(...this.listCommunityPosts(userId, { postId: item.post_id, limit: 1 }));
