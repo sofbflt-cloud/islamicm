@@ -84,6 +84,12 @@ jobs:
       - name: Generate Android platform shell
         working-directory: mobile
         run: flutter create --platforms=android --org com.mouhamed --project-name muslim_ai --no-pub .
+      - name: Restore black and white application icon assets
+        run: |
+          mkdir -p mobile/assets
+          base64 --decode release/branding/muslim_icon.png.b64 > mobile/assets/muslim_icon.png
+          base64 --decode release/branding/muslim_icon_foreground.png.b64 > mobile/assets/muslim_icon_foreground.png
+          cp mobile/assets/muslim_icon.png mobile/assets/brand_icon.png
       - name: Remove generated starter test for the old template app
         run: rm -f mobile/test/widget_test.dart
       - name: Apply Android label and permissions
@@ -98,7 +104,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add mobile/android
+          git add mobile/android mobile/assets mobile/pubspec.yaml
           if ! git diff --cached --quiet; then
             git commit -m "Add generated Android platform and branded launcher resources"
             git push origin HEAD:main
