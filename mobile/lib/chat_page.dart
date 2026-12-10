@@ -345,9 +345,15 @@ class _ChatPageState extends State<ChatPage> {
     Navigator.push(context, MaterialPageRoute(builder: (_) => const OfflineAssetsPage()));
   }
 
-  void _openProfile() {
+  Future<void> _openProfile() async {
     Navigator.pop(context);
-    Navigator.push(context, MaterialPageRoute(builder: (_) => ProfilePage(api: widget.api, onLogout: widget.onLogout)));
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ProfilePage(api: widget.api, onLogout: widget.onLogout),
+      ),
+    );
+    if (mounted) await _loadAccount();
   }
 
   void _openInvite() {
