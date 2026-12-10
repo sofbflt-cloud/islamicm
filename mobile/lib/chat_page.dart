@@ -339,10 +339,6 @@ class _ChatPageState extends State<ChatPage> {
     Navigator.push(context, MaterialPageRoute(builder: (_) => const OfflineAssetsPage()));
   }
 
-  void _showOfflineAssets() {
-    Navigator.push(context, MaterialPageRoute(builder: (_) => const OfflineAssetsPage()));
-  }
-
   void _openProfile() {
     Navigator.pop(context);
     Navigator.push(context, MaterialPageRoute(builder: (_) => ProfilePage(api: widget.api, onLogout: widget.onLogout)));

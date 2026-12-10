@@ -319,16 +319,16 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
                     children: [
                       Text('مصدر المكتبة الرسمي', style: TextStyle(fontWeight: FontWeight.w800)),
                       SizedBox(height: 4),
-                      Text('dev.shamela.ws · مضبوط تلقائياً داخل التطبيق', style: TextStyle(color: appMuted, fontSize: 11)),
+                      Text('dev.shamela.ws · مضبوط تلقائياً داخل التطبيق', style: TextStyle(color: Colors.grey, fontSize: 11)),
                     ],
                   )),
-                  Icon(Icons.lock_outline_rounded, color: appMuted, size: 18),
+                  Icon(Icons.lock_outline_rounded, color: Colors.grey, size: 18),
                 ]),
               ),
               const SizedBox(height: 10),
               const Text(
                 'يستخدم التطبيق رابط البيانات الرسمي الثابت. لا حاجة لإدخال روابط أو اختيار ملفات من مصادر خارجية.',
-                style: TextStyle(color: appMuted, fontSize: 12, height: 1.6),
+                style: TextStyle(color: Colors.grey, fontSize: 12, height: 1.6),
               ),
               const SizedBox(height: 10),
               if (_libraryBusy) ...[
