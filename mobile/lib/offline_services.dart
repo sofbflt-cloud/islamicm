@@ -1738,16 +1738,14 @@ class OfflineModelService with WidgetsBindingObserver {
       final controller = _controllerOrCreate();
       // Use a conservative CPU configuration until GPU behavior is validated
       // on this target handset and its driver.
+      // Do not wrap native model loading in Future.timeout: timing out a
+      // Dart Future does not cancel the JNI operation. Disposing the controller
+      // while the native load continues can reintroduce a use-after-free crash.
       await controller.loadModel(
         modelPath: file.path,
-        threads: Platform.numberOfProcessors.clamp(1, 3),
+        threads: Platform.numberOfProcessors.clamp(1, 3).toInt(),
         contextSize: 1024,
         gpuLayers: 0,
-      ).timeout(
-        const Duration(minutes: 2),
-        onTimeout: () => throw const OfflineAssetException(
-          'استغرق تحميل النموذج وقتاً أطول من المتوقع. أوقف التطبيقات الأخرى ثم أعد المحاولة.',
-        ),
       );
 
       _loaded = await controller.isModelLoaded();
@@ -1871,6 +1869,15 @@ class OfflineModelService with WidgetsBindingObserver {
     if (_unloading) return;
     _unloading = true;
     try {
+      // If loading has started, let the native load settle before disposal.
+      final loading = _loadFuture;
+      if (loading != null) {
+        try {
+          await loading;
+        } catch (_) {
+          // Failed loads clean up their own controller in _loadSafely.
+        }
+      }
       final controller = _controller;
       if (controller == null) {
         _loaded = false;
