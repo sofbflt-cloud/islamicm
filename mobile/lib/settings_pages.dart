@@ -135,7 +135,7 @@ class _PreferencesPageState extends State<PreferencesPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(appBar: AppBar(title: const Text('التخصيص'), actions: [IconButton(onPressed: _saving || _loading ? null : _save, icon: const Icon(Icons.check_rounded))]), body: _loading ? const Center(child: CircularProgressIndicator()) : ListView(padding: const EdgeInsets.all(18), children: [
+  Widget build(BuildContext context) => Directionality(textDirection: Directionality.of(context), child: Scaffold(appBar: AppBar(title: const Text('التخصيص'), actions: [IconButton(onPressed: _saving || _loading ? null : _save, icon: const Icon(Icons.check_rounded))]), body: _loading ? const Center(child: CircularProgressIndicator()) : ListView(padding: const EdgeInsets.all(18), children: [
     const Text('تجربة المساعد', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17)), const SizedBox(height: 12),
     _select('لغة الرد', _language, const {'ar': 'العربية', 'en': 'English', 'fr': 'Français'}, (v) => setState(() => _language = v)),
     const SizedBox(height: 10), 
@@ -160,7 +160,7 @@ class _SourcesPageState extends State<SourcesPage> {
   @override
   void initState() { super.initState(); _future = widget.api.sources(); }
   @override
-  Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(appBar: AppBar(title: const Text('المصادر الإسلامية')), body: FutureBuilder<Map<String, dynamic>>(future: _future, builder: (context, s) {
+  Widget build(BuildContext context) => Directionality(textDirection: Directionality.of(context), child: Scaffold(appBar: AppBar(title: const Text('المصادر الإسلامية')), body: FutureBuilder<Map<String, dynamic>>(future: _future, builder: (context, s) {
     if (s.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
     final sources = (s.data?['sources'] as List? ?? []).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
     return ListView(padding: const EdgeInsets.all(17), children: [const Text('تُستخدم هذه المواقع كمصادر للبحث والاستدلال عند توافرها. وجود المصدر في القائمة لا يعني أن كل محتوياته معتمدة أو أن كل إجابة ستستشهد به.', style: TextStyle(color: appMuted, height: 1.7)), const SizedBox(height: 14), ...sources.map((source) { final url = source['url']?.toString() ?? ''; return Card(child: ListTile(leading: const Icon(Icons.menu_book_outlined), title: Text(source['name']?.toString() ?? ''), subtitle: Text(source['kind']?.toString() ?? ''), trailing: const Icon(Icons.open_in_new), onTap: () => launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication))); })]);
@@ -181,7 +181,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
   void dispose() { _note.dispose(); super.dispose(); }
   Future<void> _send() async { setState(() => _busy = true); try { await widget.api.feedback(_rating, _note.text.trim()); if (mounted) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('شكراً لملاحظتك.'))); Navigator.pop(context); } } catch (error) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString()))); } finally { if (mounted) setState(() => _busy = false); } }
   @override
-  Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(appBar: AppBar(title: const Text('إرسال ملاحظة')), body: ListView(padding: const EdgeInsets.all(20), children: [const Text('كيف تقيّم تجربتك؟', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900)), const SizedBox(height: 13), Row(mainAxisAlignment: MainAxisAlignment.center, children: List.generate(5, (i) => IconButton(onPressed: () => setState(() => _rating = i + 1), icon: Icon(i < _rating ? Icons.star_rounded : Icons.star_outline_rounded, size: 34, color: Colors.amber)))), const SizedBox(height: 18), TextField(controller: _note, maxLines: 6, maxLength: 1200, decoration: const InputDecoration(hintText: 'اكتب اقتراحك أو بلّغ عن خطأ في إجابة…')), const SizedBox(height: 18), PrimaryButton(label: _busy ? 'جارٍ الإرسال…' : 'إرسال الملاحظة', busy: _busy, onPressed: _busy ? null : _send)])));
+  Widget build(BuildContext context) => Directionality(textDirection: Directionality.of(context), child: Scaffold(appBar: AppBar(title: const Text('إرسال ملاحظة')), body: ListView(padding: const EdgeInsets.all(20), children: [const Text('كيف تقيّم تجربتك؟', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900)), const SizedBox(height: 13), Row(mainAxisAlignment: MainAxisAlignment.center, children: List.generate(5, (i) => IconButton(onPressed: () => setState(() => _rating = i + 1), icon: Icon(i < _rating ? Icons.star_rounded : Icons.star_outline_rounded, size: 34, color: Colors.amber)))), const SizedBox(height: 18), TextField(controller: _note, maxLines: 6, maxLength: 1200, decoration: const InputDecoration(hintText: 'اكتب اقتراحك أو بلّغ عن خطأ في إجابة…')), const SizedBox(height: 18), PrimaryButton(label: _busy ? 'جارٍ الإرسال…' : 'إرسال الملاحظة', busy: _busy, onPressed: _busy ? null : _send)])));
 }
 
 class AboutPage extends StatelessWidget {
@@ -189,7 +189,7 @@ class AboutPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: Directionality.of(context),
         child: Scaffold(
           appBar: AppBar(title: const Text('هوية التطبيق')),
           body: ListView(
@@ -242,5 +242,5 @@ class HostedDocumentPage extends StatelessWidget {
   const HostedDocumentPage({super.key, required this.url, required this.title});
   final Uri url; final String title;
   @override
-  Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(appBar: AppBar(title: Text(title)), body: Padding(padding: const EdgeInsets.all(24), child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [const Icon(Icons.policy_outlined, size: 58), const SizedBox(height: 18), const Text('المستند منشور على خادم التطبيق. افتحه في المتصفح لقراءة النص الكامل.', textAlign: TextAlign.center, style: TextStyle(height: 1.7)), const SizedBox(height: 18), SelectableText(url.toString(), textAlign: TextAlign.center), const SizedBox(height: 16), FilledButton.icon(onPressed: () => launchUrl(url, mode: LaunchMode.externalApplication), icon: const Icon(Icons.open_in_new), label: const Text('فتح المستند'))]))));
+  Widget build(BuildContext context) => Directionality(textDirection: Directionality.of(context), child: Scaffold(appBar: AppBar(title: Text(title)), body: Padding(padding: const EdgeInsets.all(24), child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [const Icon(Icons.policy_outlined, size: 58), const SizedBox(height: 18), const Text('المستند منشور على خادم التطبيق. افتحه في المتصفح لقراءة النص الكامل.', textAlign: TextAlign.center, style: TextStyle(height: 1.7)), const SizedBox(height: 18), SelectableText(url.toString(), textAlign: TextAlign.center), const SizedBox(height: 16), FilledButton.icon(onPressed: () => launchUrl(url, mode: LaunchMode.externalApplication), icon: const Icon(Icons.open_in_new), label: const Text('فتح المستند'))]))));
 }
