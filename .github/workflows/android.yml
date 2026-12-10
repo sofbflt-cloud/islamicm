@@ -122,7 +122,10 @@ jobs:
           fi
       - name: Format Dart sources
         working-directory: mobile
-        run: dart format lib test
+        run: |
+          dart format lib test
+          echo "----- offline_services.dart lines 455-485 after formatting -----"
+          nl -ba lib/offline_services.dart | sed -n '455,485p'
       - name: Static analysis
         working-directory: mobile
         run: flutter analyze --no-fatal-infos
