@@ -115,7 +115,7 @@ function statusResult(result) {
 /** Send transactional email over a TLS SMTP connection to Gmail port 465. */
 function smtpFailureCode(error) {
   const message = String(error?.message || '');
-  const match = message.match(/^SMTP_(\\d{3})$/);
+  const match = message.match(/^SMTP_(\d{3})$/);
   if (match) {
     const code = Number(match[1]);
     if (code === 534 || code === 535) return 'SMTP_AUTH_FAILED';
@@ -147,7 +147,7 @@ function otpDeliveryMessage(error, fallback) {
 
 async function sendSmtpEmail(env, to, subject, textBody, htmlBody) {
   const smtpUser = String(env.SMTP_USER || '').trim();
-  const appPassword = String(env.SMTP_APP_PASSWORD || '').replace(/\\s+/gu, '');
+  const appPassword = String(env.SMTP_APP_PASSWORD || '').replace(/\s+/gu, '');
   if (!smtpUser || !appPassword) throw new Error('SMTP_NOT_CONFIGURED');
   if (!validateEmail(smtpUser)) throw new Error('SMTP_USER_INVALID');
   // Google App Passwords contain 16 characters; spaces shown in four groups are presentation only.
@@ -164,13 +164,13 @@ async function sendSmtpEmail(env, to, subject, textBody, htmlBody) {
   async function readReply() {
     const lines = [];
     while (true) {
-      while (!buffer.includes('\\n')) {
+      while (!buffer.includes('\n')) {
         const { value, done } = await reader.read();
         if (done) throw new Error('SMTP_CONNECTION_CLOSED');
         buffer += decoder.decode(value, { stream: true });
       }
-      const index = buffer.indexOf('\\n');
-      const line = buffer.slice(0, index).replace(/\\r$/, '');
+      const index = buffer.indexOf('\n');
+      const line = buffer.slice(0, index).replace(/\r$/, '');
       buffer = buffer.slice(index + 1);
       lines.push(line);
       if (line.length >= 4 && line[3] === ' ') break;
@@ -180,7 +180,7 @@ async function sendSmtpEmail(env, to, subject, textBody, htmlBody) {
     return { code, lines };
   }
   async function command(line) {
-    await writer.write(encoder.encode(`${line}\\r\\n`));
+    await writer.write(encoder.encode(`${line}\r\n`));
     return readReply();
   }
 
@@ -213,7 +213,7 @@ async function sendSmtpEmail(env, to, subject, textBody, htmlBody) {
       `--${boundary}`, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', textEncoded,
       `--${boundary}`, 'Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', htmlEncoded,
       `--${boundary}--`, '.', ''
-    ].join('\\r\\n').replace(/\\r?\\n\\./g, '\\r\\n..');
+    ].join('\r\n').replace(/\r?\n\./g, '\r\n..');
     await writer.write(encoder.encode(message));
     stage = 'acceptance';
     await readReply();
