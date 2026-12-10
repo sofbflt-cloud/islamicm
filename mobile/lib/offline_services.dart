@@ -707,10 +707,11 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
         );
       }
 
-      installed = await _libraryDirectory;
+      final installedDirectory = await _libraryDirectory;
+      installed = installedDirectory;
       final stagedSpecsForInstall = stagedSpecs
           .map((item) => _SqliteTableSpec(
-                databasePath: item.databasePath.replaceFirst(staging!.path, installed.path),
+                databasePath: item.databasePath.replaceFirst(staging!.path, installedDirectory.path),
                 databaseName: item.databaseName,
                 table: item.table,
                 textColumns: item.textColumns,
@@ -733,22 +734,22 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
 
       backup = Directory(p.join(support.path, 'shamela-backup'));
       if (await backup!.exists()) await backup!.delete(recursive: true);
-      final hadInstalledLibrary = await installed.exists();
-      if (hadInstalledLibrary) await installed.rename(backup!.path);
+      final hadInstalledLibrary = await installedDirectory.exists();
+      if (hadInstalledLibrary) await installedDirectory.rename(backup!.path);
 
       try {
-        await staging.rename(installed.path);
+        await staging.rename(installedDirectory.path);
         replacedInstalled = true;
       } catch (_) {
-        if (hadInstalledLibrary && await backup!.exists() && !await installed.exists()) {
-          await backup!.rename(installed.path);
+        if (hadInstalledLibrary && await backup!.exists() && !await installedDirectory.exists()) {
+          await backup!.rename(installedDirectory.path);
         }
         rethrow;
       }
 
       final newSpecs = stagedSpecs
         .map((item) => _SqliteTableSpec(
-                databasePath: item.databasePath.replaceFirst(staging!.path, installed.path),
+                databasePath: item.databasePath.replaceFirst(staging!.path, installedDirectory.path),
                 databaseName: item.databaseName,
                 table: item.table,
                 textColumns: item.textColumns,
@@ -757,7 +758,7 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
               ))
           .toList(growable: false);
 
-      final index = File(p.join(installed.path, '.muslim-library-index.json'));
+      final index = File(p.join(installedDirectory.path, '.muslim-library-index.json'));
       await index.writeAsString(
         jsonEncode({
           'schemaVersion': 1,
