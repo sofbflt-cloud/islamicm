@@ -497,11 +497,14 @@ async function callOpenAi(env, input, instructions, options = {}) {
   const start = Math.floor(Math.random() * keys.length);
   let lastError = null;
   let unauthorized = 0;
+  const deadline = Date.now() + 24000;
 
   for (let index = 0; index < keys.length; index += 1) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) break;
     const key = keys[(start + index) % keys.length];
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort('OPENAI_TIMEOUT'), 18000);
+    const timeout = setTimeout(() => controller.abort('OPENAI_TIMEOUT'), Math.min(18000, remainingMs));
     let response;
     try {
       response = await fetch('https://api.openai.com/v1/responses', {
@@ -676,7 +679,19 @@ async function callWorkersAi(env, input, instructions) {
     // spending hundreds of hidden tokens before a short conversational reply.
     runOptions.chat_template_kwargs = { enable_thinking: false };
   }
-  const result = await env.AI.run(model, runOptions);
+  const timeoutMs = deepQuery || hasImage ? 35000 : 24000;
+  let timeoutId;
+  let result;
+  try {
+    result = await Promise.race([
+      env.AI.run(model, runOptions),
+      new Promise((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error('WORKERS_AI_TIMEOUT')), timeoutMs);
+      })
+    ]);
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
   const answer = result?.response || result?.output_text || result?.result?.response || result?.choices?.[0]?.message?.content;
   if (!answer || typeof answer !== 'string') throw new Error('AI_EMPTY_RESPONSE');
   return { text: answer, sources: [], model, provider: 'cloudflare' };
@@ -1137,11 +1152,14 @@ export class QafUserData extends DurableObject {
         : String(input.profile_display_name).trim().replace(/\s+/g, ' ').slice(0, 48),
       profile_avatar_data: input.profile_avatar_data === undefined
         ? (old.profile_avatar_data || '')
-        : (typeof input.profile_avatar_data === 'string' &&
-            input.profile_avatar_data.length <= 300000 &&
-            (input.profile_avatar_data === '' || /^[A-Za-z0-9+/]+={0,2}$/.test(input.profile_avatar_data))
-            ? input.profile_avatar_data
-            : (old.profile_avatar_data || ''))
+        : (() => {
+            const value = input.profile_avatar_data;
+            if (typeof value !== 'string' || value.length > 300000 ||
+                (value !== '' && (!/^[A-Za-z0-9+/]+={0,2}$/.test(value) || value.length % 4 !== 0))) {
+              throw new Error('INVALID_PROFILE_AVATAR');
+            }
+            return value;
+          })()
     };
     this.ctx.storage.sql.exec(
       'UPDATE user_preferences SET language = ?, theme = ?, response_length = ?, custom_instructions = ?, haptics = ?, invite_name = ?, invite_theme = ?, invite_title = ?, invite_message = ?, mcp_servers = ?, profile_display_name = ?, profile_avatar_data = ?, updated_at = ? WHERE id = 1',
@@ -1436,7 +1454,16 @@ async function runAiDiagnostics(env) {
     } });
   }
   if (request.method === 'GET' && path === '/api/sources') return json({ ok: true, sources: TRUSTED_SOURCES });
-  if (request.method === 'PATCH' && path === '/api/preferences') return json({ ok: true, preferences: data.updatePreferences(body) });
+  if (request.method === 'PATCH' && path === '/api/preferences') {
+    try {
+      return json({ ok: true, preferences: data.updatePreferences(body) });
+    } catch (error) {
+      if (error?.message === 'INVALID_PROFILE_AVATAR') {
+        return fail('تعذر حفظ الصورة الشخصية لأنها غير صالحة أو يتجاوز حجمها الحد المسموح.', 400, 'INVALID_PROFILE_AVATAR');
+      }
+      throw error;
+    }
+  }
   if (request.method === 'POST' && path === '/api/chat') {
     try {
       const result = await data.chat({ message: body.message, conversationId: body.conversation_id, image: body.image || null });
@@ -1445,6 +1472,9 @@ async function runAiDiagnostics(env) {
       const code = error.message || 'CHAT_FAILED';
       const messages = {
         AI_NOT_CONFIGURED: 'خدمة الذكاء الاصطناعي غير مفعلة. أضف مفاتيح OpenAI إلى أسرار Cloudflare أو فعّل Workers AI.',
+        WORKERS_AI_TIMEOUT: 'تأخر مزود الذكاء الاصطناعي عن الاستجابة. حاول مجدداً أو استخدم المزود الآخر.',
+        OPENAI_TIMEOUT: 'تأخر OpenAI عن الاستجابة. حاول مجدداً بعد قليل.',
+        INVALID_PROFILE_AVATAR: 'تعذر حفظ الصورة الشخصية لأنها غير صالحة أو يتجاوز حجمها الحد المسموح.',
         INVALID_MESSAGE: 'اكتب سؤالاً أو أرفق صورة صالحة.', IMAGE_TOO_LARGE: 'حجم الصورة أكبر من الحد التقني المسموح (7 ميغابايت تقريباً).',
         IMAGE_TYPE_NOT_SUPPORTED: 'الصور المدعومة هي JPG وPNG وWebP.', IMAGE_INVALID: 'ملف الصورة غير صالح.',
         AI_EMPTY_RESPONSE: 'لم يصل رد صالح من مزود الذكاء الاصطناعي.', SMTP_NOT_CONFIGURED: 'لم يتم ضبط بريد إرسال رموز التحقق.'
