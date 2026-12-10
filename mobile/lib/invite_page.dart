@@ -72,7 +72,7 @@ class _InvitePageState extends State<InvitePage> {
   }
 
   @override
-  Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(
+  Widget build(BuildContext context) => Directionality(textDirection: Directionality.of(context), child: Scaffold(
     appBar: AppBar(title: const Text('بطاقة الدعوة')),
     body: _loading ? const Center(child: CircularProgressIndicator()) : ListView(padding: const EdgeInsets.fromLTRB(18, 12, 18, 28), children: [
       const Text('صمّم بطاقة دعوة تحمل اسمك ورسالتك واختر الألوان التي تناسبك.', style: TextStyle(color: appMuted, height: 1.7)),
