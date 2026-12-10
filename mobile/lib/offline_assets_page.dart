@@ -402,17 +402,20 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
         builder: (context, transfer, _) {
           final downloaded = _modelDownloaded || transfer.downloaded;
           final downloading = transfer.isActive;
+          final waitingRetry = transfer.status == TaskStatus.waitingToRetry;
           final ready = _modelLoaded || downloaded;
           final percent = (transfer.progress * 100).round();
           final statusLabel = _modelLoaded
               ? 'يعمل'
               : downloaded
                   ? 'جاهز للتشغيل'
-                  : downloading
-                      ? 'قيد التنزيل'
-                      : transfer.error != null
-                          ? 'يحتاج إعادة المحاولة'
-                          : 'غير مثبت';
+                  : waitingRetry
+                      ? 'إعادة المحاولة'
+                      : downloading
+                          ? 'قيد التنزيل'
+                          : transfer.error != null
+                              ? 'يحتاج إعادة المحاولة'
+                              : 'غير مثبت';
 
           return Card(
             child: Padding(
