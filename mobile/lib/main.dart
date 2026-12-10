@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'api_client.dart';
@@ -12,6 +13,7 @@ const Color appMuted = Color(0xFF9B9BA2);
 const Color appBlue = Color(0xFFECECEC);
 const Color appLine = Color(0xFF2A2A2E);
 final ValueNotifier<ThemeMode> appThemeMode = ValueNotifier(ThemeMode.dark);
+final ValueNotifier<Locale> appLocale = ValueNotifier(const Locale('ar'));
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -215,13 +217,27 @@ class MuslimApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<ThemeMode>(
         valueListenable: appThemeMode,
-        builder: (context, mode, _) => MaterialApp(
-          debugShowCheckedModeBanner: false,
-          title: 'مسلم | م',
-          theme: _theme(),
-          darkTheme: _theme(),
-          themeMode: ThemeMode.dark,
-          home: const AuthGate(),
+        builder: (context, mode, _) => ValueListenableBuilder<Locale>(
+          valueListenable: appLocale,
+          builder: (context, locale, _) => MaterialApp(
+            debugShowCheckedModeBanner: false,
+            title: 'مسلم | م',
+            locale: locale,
+            supportedLocales: const [
+              Locale('ar'),
+              Locale('en'),
+              Locale('fr'),
+            ],
+            localizationsDelegates: const [
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            theme: _theme(),
+            darkTheme: _theme(),
+            themeMode: mode,
+            home: const AuthGate(),
+          ),
         ),
       );
 }
