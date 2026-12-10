@@ -96,7 +96,16 @@ class MuslimMark extends StatelessWidget {
           border: Border.all(color: Theme.of(context).dividerColor.withOpacity(.7)),
         ),
         alignment: Alignment.center,
-        child: Text('م', style: TextStyle(fontSize: size * .57, fontWeight: FontWeight.w900, height: 1, color: Theme.of(context).colorScheme.onSurface)),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(size * .31),
+          child: Image.asset(
+            'assets/muslim_icon.png',
+            width: size,
+            height: size,
+            fit: BoxFit.cover,
+            filterQuality: FilterQuality.high,
+          ),
+        ),
       );
 }
 
