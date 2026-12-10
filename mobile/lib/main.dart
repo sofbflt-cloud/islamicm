@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'api_client.dart';
 import 'chat_page.dart';
@@ -14,6 +15,52 @@ final ValueNotifier<ThemeMode> appThemeMode = ValueNotifier(ThemeMode.dark);
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const MuslimApp());
+}
+
+Future<void>? _googleSignInInitialization;
+
+Future<void> _initializeGoogleSignIn(ApiClient api) async {
+  final current = _googleSignInInitialization;
+  if (current != null) {
+    await current;
+    return;
+  }
+
+  final pending = () async {
+    final config = await api.googleAuthConfig();
+    if (config['enabled'] != true) {
+      throw const ApiException('تسجيل الدخول باستخدام Google غير مفعّل على الخادم بعد.');
+    }
+    final clientId = config['server_client_id'];
+    if (clientId is! String || !clientId.endsWith('.apps.googleusercontent.com')) {
+      throw const ApiException('إعداد Google OAuth على الخادم غير مكتمل.');
+    }
+    await GoogleSignIn.instance.initialize(serverClientId: clientId);
+  }();
+
+  _googleSignInInitialization = pending;
+  try {
+    await pending;
+  } catch (_) {
+    _googleSignInInitialization = null;
+    rethrow;
+  }
+}
+
+Future<Map<String, dynamic>> _authenticateWithGoogle(
+  ApiClient api, {
+  String inviteCode = '',
+}) async {
+  await _initializeGoogleSignIn(api);
+  if (!GoogleSignIn.instance.supportsAuthenticate()) {
+    throw const ApiException('تسجيل Google غير مدعوم على هذا الجهاز.');
+  }
+  final account = await GoogleSignIn.instance.authenticate();
+  final idToken = account.authentication.idToken;
+  if (idToken == null || idToken.isEmpty) {
+    throw const ApiException('لم يصل رمز هوية Google. تحقق من إعداد OAuth ثم حاول مجدداً.');
+  }
+  return api.googleLogin(idToken, inviteCode: inviteCode);
 }
 
 class MuslimApp extends StatelessWidget {
@@ -202,6 +249,18 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
+  Future<void> _googleLogin() async {
+    setState(() { _busy = true; _error = null; });
+    try {
+      await _authenticateWithGoogle(widget.api);
+      widget.onSignedIn();
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _login() async {
     if (_identifier.text.trim().isEmpty || _password.text.isEmpty) {
       setState(() => _error = 'أدخل اسم المستخدم أو البريد وكلمة المرور.');
@@ -238,6 +297,26 @@ class _LoginPageState extends State<LoginPage> {
                       const SizedBox(height: 8),
                       const Text('سجّل الدخول للعودة إلى محادثاتك ومكتبتك.', style: TextStyle(color: appMuted)),
                       const SizedBox(height: 26),
+                      OutlinedButton.icon(
+                        onPressed: _busy ? null : _googleLogin,
+                        icon: const Icon(Icons.account_circle_outlined),
+                        label: Text(_busy ? 'جارٍ الاتصال بـ Google…' : 'المتابعة باستخدام Google'),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(54),
+                          side: BorderSide(color: Theme.of(context).dividerColor),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      Row(children: [
+                        Expanded(child: Divider(color: Theme.of(context).dividerColor)),
+                        const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 12),
+                          child: Text('أو بالبريد وكلمة المرور', style: TextStyle(color: appMuted, fontSize: 12)),
+                        ),
+                        Expanded(child: Divider(color: Theme.of(context).dividerColor)),
+                      ]),
+                      const SizedBox(height: 20),
                       TextField(
                         controller: _identifier,
                         textDirection: TextDirection.ltr,
@@ -309,30 +388,22 @@ class RegisterPage extends StatefulWidget {
 }
 
 class _RegisterPageState extends State<RegisterPage> {
-  final _username = TextEditingController();
-  final _email = TextEditingController();
-  final _password = TextEditingController();
-  final _confirm = TextEditingController();
   final _invite = TextEditingController();
   bool _busy = false;
-  bool _show = false;
   String? _error;
 
   @override
   void dispose() {
-    _username.dispose(); _email.dispose(); _password.dispose(); _confirm.dispose(); _invite.dispose(); super.dispose();
+    _invite.dispose();
+    super.dispose();
   }
 
-  Future<void> _register() async {
-    if (_username.text.trim().length < 3) return setError('اسم المستخدم يجب ألا يقل عن 3 أحرف.');
-    if (!_email.text.contains('@')) return setError('أدخل بريداً إلكترونياً صحيحاً.');
-    if (_password.text.length < 10 || !_password.text.contains(RegExp(r'\d'))) return setError('استخدم كلمة مرور من 10 أحرف على الأقل وتتضمن رقماً.');
-    if (_password.text != _confirm.text) return setError('كلمتا المرور غير متطابقتين.');
+  Future<void> _registerWithGoogle() async {
     setState(() { _busy = true; _error = null; });
     try {
-      await widget.api.register(username: _username.text.trim(), email: _email.text.trim(), password: _password.text, inviteCode: _invite.text.trim());
-      if (!mounted) return;
-      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => VerifyPage(api: widget.api, email: _email.text.trim(), onVerified: widget.onSignedIn)));
+      await _authenticateWithGoogle(widget.api, inviteCode: _invite.text.trim());
+      widget.onSignedIn();
+      if (mounted) Navigator.of(context).popUntil((route) => route.isFirst);
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     } finally {
@@ -340,33 +411,59 @@ class _RegisterPageState extends State<RegisterPage> {
     }
   }
 
-  void setError(String value) => setState(() => _error = value);
-
   @override
   Widget build(BuildContext context) => Directionality(
         textDirection: TextDirection.rtl,
         child: Scaffold(
-          appBar: AppBar(title: const Text('إنشاء حساب'), leading: IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.arrow_forward))),
-          body: ListView(
-            padding: const EdgeInsets.fromLTRB(22, 12, 22, 32),
-            children: [
-              const BrandHeading(subtitle: 'أنشئ حسابك وابدأ رحلتك'),
-              const SizedBox(height: 32),
-              TextField(controller: _username, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'اسم المستخدم', prefixIcon: Icon(Icons.alternate_email))),
-              const SizedBox(height: 13),
-              TextField(controller: _email, textDirection: TextDirection.ltr, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'البريد الإلكتروني', prefixIcon: Icon(Icons.email_outlined))),
-              const SizedBox(height: 13),
-              TextField(controller: _password, obscureText: !_show, decoration: InputDecoration(labelText: 'كلمة المرور', prefixIcon: const Icon(Icons.lock_outline), suffixIcon: IconButton(onPressed: () => setState(() => _show = !_show), icon: Icon(_show ? Icons.visibility_off : Icons.visibility)))),
-              const SizedBox(height: 13),
-              TextField(controller: _confirm, obscureText: !_show, decoration: const InputDecoration(labelText: 'تأكيد كلمة المرور', prefixIcon: Icon(Icons.lock_reset_outlined))),
-              const SizedBox(height: 13),
-              TextField(controller: _invite, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'رمز دعوة (اختياري)', prefixIcon: Icon(Icons.card_giftcard_outlined))),
-              if (_error != null) _ErrorBanner(_error!),
-              const SizedBox(height: 18),
-              PrimaryButton(label: _busy ? 'جارٍ إنشاء الحساب…' : 'إنشاء الحساب وإرسال الرمز', busy: _busy, onPressed: _busy ? null : _register),
-              const SizedBox(height: 18),
-              const LegalFooter(),
-            ],
+          appBar: AppBar(
+            title: const Text('إنشاء حساب'),
+            leading: IconButton(
+              onPressed: () => Navigator.pop(context),
+              icon: const Icon(Icons.arrow_forward),
+            ),
+          ),
+          body: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(22, 20, 22, 32),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 440),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const BrandHeading(subtitle: 'أنشئ حسابك باستخدام حساب Google'),
+                    const SizedBox(height: 28),
+                    const Text(
+                      'لن تحتاج إلى كلمة مرور جديدة أو رمز تحقق عبر البريد. اختر حساب Google وسيتم إنشاء حساب مسلم وتسجيل دخولك تلقائياً.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: appMuted, height: 1.7),
+                    ),
+                    const SizedBox(height: 24),
+                    TextField(
+                      controller: _invite,
+                      textDirection: TextDirection.ltr,
+                      decoration: const InputDecoration(
+                        labelText: 'رمز دعوة (اختياري)',
+                        prefixIcon: Icon(Icons.card_giftcard_outlined),
+                      ),
+                    ),
+                    if (_error != null) _ErrorBanner(_error!),
+                    const SizedBox(height: 18),
+                    OutlinedButton.icon(
+                      onPressed: _busy ? null : _registerWithGoogle,
+                      icon: const Icon(Icons.account_circle_outlined),
+                      label: Text(_busy ? 'جارٍ إنشاء الحساب…' : 'إنشاء حساب باستخدام Google'),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(56),
+                        side: BorderSide(color: Theme.of(context).dividerColor),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    const LegalFooter(),
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
       );
