@@ -123,6 +123,34 @@ test('history deletion endpoint requires an authenticated session', async () => 
   assert.equal(body.error.code, 'UNAUTHORIZED');
 });
 
+test('Cloudflare fast text fallback disables hidden GLM thinking but complex prompts retain reasoning', async () => {
+  let captured;
+  const result = await context.callWorkersAi({
+    AI: {
+      run: async (model, options) => {
+        captured = { model, options };
+        return { response: 'إجابة سريعة.' };
+      }
+    }
+  }, [{ role: 'user', content: 'ما معنى الإحسان؟' }], 'تعليمات');
+  assert.equal(result.text, 'إجابة سريعة.');
+  assert.equal(captured.model, '@cf/zai-org/glm-4.7-flash');
+  assert.deepEqual(captured.options.chat_template_kwargs, { enable_thinking: false });
+  assert.equal(captured.options.max_tokens, 1100);
+
+  await context.callWorkersAi({
+    AI: {
+      run: async (model, options) => {
+        captured = { model, options };
+        return { response: 'تحليل مفصل.' };
+      }
+    }
+  }, [{ role: 'user', content: 'قارن بين الأقوال والأدلة وناقش النتائج بالتفصيل.' }], 'تعليمات');
+  assert.equal(captured.model, '@cf/qwen/qwen3.8-27b');
+  assert.equal(captured.options.chat_template_kwargs, undefined);
+  assert.equal(captured.options.max_tokens, 2600);
+});
+
 test('Cloudflare AI fallback converts uploaded image content to the Workers AI image_url shape', async () => {
   let captured;
   const result = await context.callWorkersAi({

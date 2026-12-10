@@ -662,14 +662,21 @@ async function callWorkersAi(env, input, instructions) {
     })
   ];
   const hasImage = input.some((item) => Array.isArray(item.content) && item.content.some((part) => part.type === 'input_image'));
-  const model = String(env.CLOUDFLARE_AI_MODEL || (hasImage || needsDeeperReasoning(latestUserText(input))
+  const deepQuery = needsDeeperReasoning(latestUserText(input));
+  const model = String(env.CLOUDFLARE_AI_MODEL || (hasImage || deepQuery
     ? '@cf/qwen/qwen3.8-27b'
     : '@cf/zai-org/glm-4.7-flash'));
-  const result = await env.AI.run(model, {
+  const runOptions = {
     messages,
-    max_tokens: needsDeeperReasoning(latestUserText(input)) ? 2600 : 1100,
+    max_tokens: deepQuery || hasImage ? 2600 : 1100,
     temperature: 0.2
-  });
+  };
+  if (!deepQuery && !hasImage && model === '@cf/zai-org/glm-4.7-flash') {
+    // Disable the model's default reasoning for ordinary turns. This avoids
+    // spending hundreds of hidden tokens before a short conversational reply.
+    runOptions.chat_template_kwargs = { enable_thinking: false };
+  }
+  const result = await env.AI.run(model, runOptions);
   const answer = result?.response || result?.output_text || result?.result?.response || result?.choices?.[0]?.message?.content;
   if (!answer || typeof answer !== 'string') throw new Error('AI_EMPTY_RESPONSE');
   return { text: answer, sources: [], model, provider: 'cloudflare' };
