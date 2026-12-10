@@ -868,6 +868,18 @@ async function route(request, env) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, '') || '/';
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
+  if (request.method === 'GET' && path === '/favicon.ico') {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }
+  if (request.method === 'GET' && path === '/') {
+    return json({
+      ok: true,
+      service: 'Muslim AI API',
+      status: 'online',
+      message: 'الخادم يعمل. استخدم تطبيق مسلم للتسجيل وإرسال رمز التحقق.',
+      health: '/health'
+    });
+  }
   if (path === '/health' && request.method === 'GET') {
     return json({
       ok: true, service: 'muslim-islamic-ai-api', version: VERSION, storage: 'sqlite-durable-objects',
