@@ -1,0 +1,14 @@
+[submodule "integrations/ansari-backend"]
+	path = integrations/ansari-backend
+	url = https://github.com/ansari-project/ansari-backend.git
+	branch = develop
+
+[submodule "integrations/quranMCP"]
+	path = integrations/quranMCP
+	url = https://github.com/Prince77-7/quranMCP.git
+	branch = main
+
+[submodule "integrations/ustazgpt"]
+	path = integrations/ustazgpt
+	url = https://github.com/paanjoe/ustazgpt.git
+	branch = main
