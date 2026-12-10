@@ -17,6 +17,7 @@
 - `SMTP_APP_PASSWORD` — Google App Password, not the account password.
 - `OPENAI_API_KEY_1` … `OPENAI_API_KEY_5` — optional pool of OpenAI API keys.
 - `QAF_API_KEY_1`, `QAF_API_KEY_2` — used by the server to retrieve passages from the official Qaf API v1.
+- `GOOGLE_CLIENT_ID` — public Web OAuth client ID used as the expected audience when validating Google ID tokens. Configure the matching Android OAuth client with package `com.mouhamed.muslim_ai` and the signing certificate SHA-1.
 
 ## Optional text variables
 
@@ -29,13 +30,15 @@ Qaf is a retrieval service, not an OpenAI-compatible chat model. The Worker send
 
 ## Data model
 
-`QafAuth` holds usernames, email addresses, PBKDF2 password hashes and salts, email OTP hashes, login-attempt lockouts, and revocable JWT-backed sessions. `QafUserData` is routed by authenticated user ID and stores that user's preferences, conversations, messages, citations, and feedback. Images are sent to a configured AI provider for analysis but are not stored as image files in this database.
+`QafAuth` holds usernames, email addresses, PBKDF2 password hashes and salts, Google subject identifiers, email OTP hashes, login-attempt lockouts, and revocable JWT-backed sessions. Google sign-in uses the immutable Google `sub` claim as the provider identity and links a legacy account only when its email matches Google's verified email. `QafUserData` is routed by authenticated user ID and stores that user's preferences, conversations, messages, citations, and feedback. Images are sent to a configured AI provider for analysis but are not stored as image files in this database.
 
 ## API routes
 
 - `GET /health`
 - `GET /privacy`, `GET /terms`, `GET /about`
 - `GET /invite/:code`
+- `GET /api/auth/google/config` — public Google Sign-In client configuration.
+- `POST /api/auth/google` — verifies a signed Google ID token, creates or links an account, and issues a Muslim session.
 - `POST /api/auth/register`, `/verify`, `/login`, `/resend`, `/forgot`, `/reset`
 - `POST /api/auth/logout`, `DELETE /api/auth/account`
 - `GET /api/me`, `/api/config`, `/api/sources`
