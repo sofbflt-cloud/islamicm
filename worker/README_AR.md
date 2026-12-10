@@ -19,6 +19,16 @@
 - `QAF_API_KEY_1`, `QAF_API_KEY_2` — used by the server to retrieve passages from the official Qaf API v1.
 - `GOOGLE_CLIENT_ID` — public Web OAuth client ID used as the expected audience when validating Google ID tokens. Configure the matching Android OAuth client with package `com.mouhamed.muslim_ai` and the signing certificate SHA-1.
 
+## إعداد تسجيل الدخول باستخدام Google
+
+1. في Google Cloud Console افتح Google Auth Platform ثم Clients.
+2. أنشئ OAuth client من نوع Android باستخدام package name: `com.mouhamed.muslim_ai` وبصمة SHA-1 لشهادة توقيع APK الفعلية.
+3. أنشئ OAuth client آخر من نوع Web application. لا يحتاج هذا المسار إلى Client Secret.
+4. أضف معرّف Web client إلى Worker كمتغير نصي باسم `GOOGLE_CLIENT_ID`؛ هذا المعرّف عام وليس سراً.
+5. أعد نشر Worker، ثم تحقق من `GET /api/auth/google/config` وأن `enabled` تساوي `true`.
+
+لا تستخدم SHA-1 لشهادة Debug متغيرة مع إصدارات الإنتاج. استخدم شهادة توقيع ثابتة للإصدارات التي ستوزّعها، وسجّل بصمتها في Android OAuth client. يحتفظ Worker بمعرّف Google الفريد `sub`، ويتحقق من توقيع ID token والجمهور والبريد الموثّق قبل إنشاء جلسة مسلم. لا ترسل كلمات مرور Google أو Client Secret إلى تطبيق الهاتف.
+
 ## Optional text variables
 
 - `OPENAI_MODEL` (default `gpt-5.4-mini`).
