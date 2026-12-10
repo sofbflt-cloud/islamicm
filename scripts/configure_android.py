@@ -48,7 +48,7 @@ if not query_exists:
 tree.write(MANIFEST, encoding="utf-8", xml_declaration=True)
 
 # llama_flutter_android requires Android API 26+; preserve that minimum
-# requires recent Android Gradle/Kotlin tooling. Keep this patch idempotent.
+# requires Flutter 3.50 requires AGP 9.1.1, Gradle 9.3.1 and Kotlin Gradle Plugin 2.4.10. Keep this patch idempotent.
 app_gradle = ANDROID_ROOT / "app/build.gradle.kts"
 if app_gradle.exists():
     source = app_gradle.read_text(encoding="utf-8")
@@ -76,11 +76,11 @@ if settings_gradle.exists():
     source = settings_gradle.read_text(encoding="utf-8")
     source, agp_count = re.subn(
         r'(id\("com\.android\.application"\)\s+version\s+")([^"]+)(")',
-        r"\g<1>8.12.1\g<3>", source, count=1,
+        r"\g<1>9.1.1\g<3>", source, count=1,
     )
     source, kotlin_count = re.subn(
         r'(id\("org\.jetbrains\.kotlin\.android"\)\s+version\s+")([^"]+)(")',
-        r"\g<1>2.2.0\g<3>", source, count=1,
+        r"\g<1>2.4.10\g<3>", source, count=1,
     )
     if agp_count == 0 or kotlin_count == 0:
         raise SystemExit("Could not update Android Gradle Plugin/Kotlin versions")
@@ -90,8 +90,8 @@ else:
     if not settings_gradle.exists():
         raise SystemExit("No supported Android settings Gradle file was generated")
     source = settings_gradle.read_text(encoding="utf-8")
-    source, agp_count = re.subn(r"(com\.android\.application['\"]\) version ['\"])[^'\"]+", r"\g<1>8.12.1", source, count=1)
-    source, kotlin_count = re.subn(r"(org\.jetbrains\.kotlin\.android['\"]\) version ['\"])[^'\"]+", r"\g<1>2.2.0", source, count=1)
+    source, agp_count = re.subn(r"(com\.android\.application['\"]\) version ['\"])[^'\"]+", r"\g<1>9.1.1", source, count=1)
+    source, kotlin_count = re.subn(r"(org\.jetbrains\.kotlin\.android['\"]\) version ['\"])[^'\"]+", r"\g<1>2.4.10", source, count=1)
     if agp_count == 0 or kotlin_count == 0:
         raise SystemExit("Could not update Android Gradle Plugin/Kotlin versions")
     settings_gradle.write_text(source, encoding="utf-8")
@@ -101,7 +101,7 @@ if wrapper.exists():
     source = wrapper.read_text(encoding="utf-8")
     source, count = re.subn(
         r"distributionUrl=.*gradle-[0-9.]+-(?:all|bin)\.zip",
-        "distributionUrl=https\\://services.gradle.org/distributions/gradle-8.13-all.zip",
+        "distributionUrl=https\\://services.gradle.org/distributions/gradle-9.3.1-all.zip",
         source,
         count=1,
     )
