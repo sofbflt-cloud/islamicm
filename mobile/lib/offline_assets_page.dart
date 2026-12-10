@@ -17,6 +17,8 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
   bool _searchBusy = false;
   bool _modelBusy = false;
   bool _libraryInstalled = false;
+  bool _refreshing = false;
+  bool _libraryRefreshQueued = false;
   bool _modelDownloaded = false;
   bool _modelLoaded = false;
   double _loadProgress = 0;
@@ -36,7 +38,11 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
   void _onLibraryDownloadStateChanged() {
     final state = LocalShamelaLibrary.instance.downloadState.value;
     if (state.installed && !_libraryInstalled) {
-      _refresh();
+      if (_refreshing) {
+        _libraryRefreshQueued = true;
+      } else {
+        unawaited(_refresh());
+      }
     }
   }
 
@@ -48,27 +54,42 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
   }
 
   Future<void> _refresh() async {
-    final library = LocalShamelaLibrary.instance;
-    final model = OfflineModelService.instance;
-    await library.initializeBackgroundDownloads();
-    await library.refreshDownloadState();
-    final installed = await library.isInstalled;
-    final databases = await library.indexedDatabaseCount;
-    final tables = await library.indexedTableCount;
-    final narrators = await library.indexedNarratorCount;
-    await model.initializeBackgroundDownloads();
-    await model.refreshDownloadState();
-    final downloaded = await model.isDownloaded;
-    final loaded = await model.isLoaded;
-    if (!mounted) return;
-    setState(() {
-      _libraryInstalled = installed;
-      _databaseCount = databases;
-      _tableCount = tables;
-      _narratorCount = narrators;
-      _modelDownloaded = downloaded;
-      _modelLoaded = loaded;
-    });
+    if (_refreshing) {
+      _libraryRefreshQueued = true;
+      return;
+    }
+    _refreshing = true;
+    try {
+      final library = LocalShamelaLibrary.instance;
+      final model = OfflineModelService.instance;
+      await library.initializeBackgroundDownloads();
+      await library.refreshDownloadState();
+      final installed = await library.isInstalled;
+      final databases = await library.indexedDatabaseCount;
+      final tables = await library.indexedTableCount;
+      final narrators = await library.indexedNarratorCount;
+      await model.initializeBackgroundDownloads();
+      await model.refreshDownloadState();
+      final downloaded = await model.isDownloaded;
+      final loaded = await model.isLoaded;
+      if (!mounted) return;
+      setState(() {
+        _libraryInstalled = installed;
+        _databaseCount = databases;
+        _tableCount = tables;
+        _narratorCount = narrators;
+        _modelDownloaded = downloaded;
+        _modelLoaded = loaded;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      _refreshing = false;
+      if (_libraryRefreshQueued && mounted) {
+        _libraryRefreshQueued = false;
+        unawaited(_refresh());
+      }
+    }
   }
 
   Future<void> _downloadLibrary() async {
