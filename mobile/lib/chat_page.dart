@@ -11,8 +11,6 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'api_client.dart';
 import 'invite_page.dart';
-import 'offline_assets_page.dart';
-import 'offline_services.dart';
 import 'main.dart';
 import 'settings_pages.dart';
 
@@ -44,7 +42,6 @@ class _ChatPageState extends State<ChatPage> {
   String? _conversationId;
   XFile? _attachment;
   bool _busy = false;
-  bool _localMode = false;
   bool _listening = false;
   bool _speechAvailable = false;
   bool _ttsReady = false;
@@ -192,125 +189,42 @@ class _ChatPageState extends State<ChatPage> {
     final question = _text.text.trim();
     final selected = _attachment;
     if (question.isEmpty && selected == null) return;
-
-    if (_localMode) {
-      if (selected != null) {
-        _toast('تحليل الصور يتطلب وضع «مع الإنترنت». النموذج المحلي الحالي نصّي فقط.');
-        return;
-      }
-      if (question.isEmpty) return;
-      if (!await OfflineModelService.instance.isLoaded) {
-        _toast('النموذج المحلي غير محمّل. افتح «المكتبة والذكاء المحلي» ثم نزّله وشغّله.');
-        return;
-      }
-    }
-
     if (selected != null) {
       final size = await selected.length();
-      if (size > 7 * 1024 * 1024) {
-        _toast('حجم الصورة كبير. اختر صورة أقل من 7 ميغابايت.');
-        return;
-      }
+      if (size > 7 * 1024 * 1024) { _toast('حجم الصورة كبير. اختر صورة أقل من 7 ميغابايت.'); return; }
     }
-
     Map<String, dynamic>? imagePayload;
     if (selected != null) {
       final bytes = await selected.readAsBytes();
       final name = selected.name.toLowerCase();
-      final mime = name.endsWith('.png')
-          ? 'image/png'
-          : (name.endsWith('.webp') ? 'image/webp' : 'image/jpeg');
-      imagePayload = {
-        'name': selected.name,
-        'mime_type': mime,
-        'data': base64Encode(bytes),
-      };
+      final mime = name.endsWith('.png') ? 'image/png' : (name.endsWith('.webp') ? 'image/webp' : 'image/jpeg');
+      imagePayload = {'name': selected.name, 'mime_type': mime, 'data': base64Encode(bytes)};
     }
-
     setState(() {
       _busy = true;
-      _messages.add(ChatMessage(
-        role: 'user',
-        content: question.isEmpty ? 'حلّل الصورة المرفقة.' : question,
-        attachmentName: selected?.name,
-      ));
+      _messages.add(ChatMessage(role: 'user', content: question.isEmpty ? 'حلّل الصورة المرفقة.' : question, attachmentName: selected?.name));
       _messages.add(ChatMessage(role: 'assistant', content: '', pending: true));
       _text.clear();
       _attachment = null;
     });
     _jumpToBottom();
-
     try {
-      if (_localMode) {
-        final previous = _messages.where((item) => !item.pending).toList();
-        if (previous.isNotEmpty && previous.last.role == 'user') {
-          previous.removeLast();
-        }
-        final history = previous.reversed.take(6).toList().reversed
-            .map((item) => <String, String>{
-                  'role': item.role,
-                  'content': item.content,
-                })
-            .toList();
-        final references = await LocalShamelaLibrary.instance.search(
-          question,
-          limit: 6,
-        );
-        final answer = StringBuffer();
-        await for (final token in OfflineModelService.instance.generate(
-          question: question,
-          references: references,
-          history: history,
-        )) {
-          answer.write(token);
-        }
-        final sourceMaps = references
-            .map((hit) => hit.toSourceMap())
-            .toList(growable: false);
-        if (mounted) {
-          setState(() {
-            _messages.removeWhere((item) => item.pending);
-            _messages.add(ChatMessage(
-              role: 'assistant',
-              content: answer.toString().trim().isEmpty
-                  ? 'لم يُنشئ النموذج إجابة. جرّب سؤالاً أقصر أو أعد تحميل النموذج.'
-                  : answer.toString().trim(),
-              sources: sourceMaps,
-            ));
-          });
-        }
-      } else {
-        final result = await widget.api.chat(
-          question,
-          conversationId: _conversationId,
-          image: imagePayload,
-        );
-        final sources = (result['sources'] as List? ?? [])
-            .whereType<Map>()
-            .map((item) => Map<String, dynamic>.from(item))
-            .toList();
-        final id = result['conversation_id']?.toString();
-        if (mounted) {
-          setState(() {
-            _conversationId = id;
-            _messages.removeWhere((item) => item.pending);
-            _messages.add(ChatMessage(
-              role: 'assistant',
-              content: result['answer']?.toString() ?? '',
-              sources: sources,
-            ));
-          });
-          _loadConversations();
-        }
+      final result = await widget.api.chat(question, conversationId: _conversationId, image: imagePayload);
+      final sources = (result['sources'] as List? ?? []).whereType<Map>().map((item) => Map<String, dynamic>.from(item)).toList();
+      final id = result['conversation_id']?.toString();
+      if (mounted) {
+        setState(() {
+          _conversationId = id;
+          _messages.removeWhere((item) => item.pending);
+          _messages.add(ChatMessage(role: 'assistant', content: result['answer']?.toString() ?? '', sources: sources));
+        });
+        _loadConversations();
       }
     } catch (error) {
       if (mounted) {
         setState(() {
           _messages.removeWhere((item) => item.pending);
-          _messages.add(ChatMessage(
-            role: 'assistant',
-            content: 'تعذر الحصول على إجابة.\n\n' + error.toString(),
-          ));
+          _messages.add(ChatMessage(role: 'assistant', content: 'تعذر الحصول على إجابة.\n\n${error.toString()}'));
         });
       }
     } finally {
@@ -330,11 +244,6 @@ class _ChatPageState extends State<ChatPage> {
   void _openSettings() {
     Navigator.pop(context);
     Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsPage(api: widget.api, onLogout: widget.onLogout, onThemeChanged: widget.onThemeChanged)));
-  }
-
-  void _openOfflineAssets() {
-    Navigator.pop(context);
-    Navigator.push(context, MaterialPageRoute(builder: (_) => const OfflineAssetsPage()));
   }
 
   void _openProfile() {
@@ -427,55 +336,18 @@ class _ChatPageState extends State<ChatPage> {
   Widget _buildSources(List<Map<String, dynamic>> sources) => Padding(padding: const EdgeInsets.only(top: 10), child: Container(padding: const EdgeInsets.all(11), decoration: BoxDecoration(color: Theme.of(context).colorScheme.primary.withOpacity(.07), borderRadius: BorderRadius.circular(14)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('المصادر', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12)), const SizedBox(height: 7), ...sources.take(10).map((source) {
     final href = source['url']?.toString() ?? '';
     final title = source['title']?.toString() ?? href;
-    return InkWell(onTap: () { if (href.isNotEmpty) { final uri = Uri.tryParse(href); if (uri != null && uri.hasScheme) launchUrl(uri, mode: LaunchMode.externalApplication); } }, child: Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(children: [const Icon(Icons.open_in_new, size: 14, color: appMuted), const SizedBox(width: 8), Expanded(child: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 12, fontWeight: FontWeight.w700)))])));
+    return InkWell(onTap: () { final uri = Uri.tryParse(href); if (uri != null) launchUrl(uri, mode: LaunchMode.externalApplication); }, child: Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(children: [const Icon(Icons.open_in_new, size: 14, color: appMuted), const SizedBox(width: 8), Expanded(child: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 12, fontWeight: FontWeight.w700)))])));
   })])));
 
   Widget _buildComposer() => Padding(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 7),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Padding(
-            padding: const EdgeInsets.only(bottom: 7, left: 4, right: 4),
-            child: Row(
-              children: [
-                ChoiceChip(
-                  avatar: const Icon(Icons.cloud_outlined, size: 17),
-                  label: const Text('مع الإنترنت'),
-                  selected: !_localMode,
-                  onSelected: _busy ? null : (_) => setState(() => _localMode = false),
-                ),
-                const SizedBox(width: 8),
-                ChoiceChip(
-                  avatar: const Icon(Icons.offline_bolt_outlined, size: 17),
-                  label: const Text('دون اتصال'),
-                  selected: _localMode,
-                  onSelected: _busy ? null : (_) => setState(() => _localMode = true),
-                ),
-                const Spacer(),
-                if (_localMode)
-                  IconButton(
-                    tooltip: 'إدارة المكتبة والنموذج المحلي',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: _openOfflineAssets,
-                    icon: const Icon(Icons.settings_outlined, size: 19),
-                  ),
-              ],
-            ),
-          ),
-          if (_localMode)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 7),
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: Text('النموذج المحلي نصّي ولا يحلل الصور؛ المراجع تعتمد على بيانات الشاملة المثبّتة.',
-                    style: TextStyle(color: appMuted, fontSize: 10)),
-              ),
-            ),
           if (_attachment != null) Container(margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(9), decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(16)), child: Row(children: [ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.file(File(_attachment!.path), width: 54, height: 54, fit: BoxFit.cover)), const SizedBox(width: 10), Expanded(child: Text(_attachment!.name, maxLines: 1, overflow: TextOverflow.ellipsis)), IconButton(onPressed: () => setState(() => _attachment = null), icon: const Icon(Icons.close))])),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
             decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(24), border: Border.all(color: Theme.of(context).dividerColor.withOpacity(.8)), boxShadow: [BoxShadow(color: Colors.black.withOpacity(.05), blurRadius: 14, offset: const Offset(0, 5))]),
             child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-              IconButton(onPressed: _localMode ? () => _toast('تحليل الصور متاح في وضع «مع الإنترنت» فقط.') : _showAttachmentOptions, tooltip: 'إرفاق صورة', icon: const Icon(Icons.add_circle_outline_rounded)),
+              IconButton(onPressed: _showAttachmentOptions, tooltip: 'إرفاق صورة', icon: const Icon(Icons.add_circle_outline_rounded)),
               Expanded(child: TextField(controller: _text, minLines: 1, maxLines: 6, textInputAction: TextInputAction.newline, onChanged: (_) => setState(() {}), decoration: const InputDecoration(hintText: 'اسأل مسلم…', filled: false, contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 11), border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none))),
               IconButton(onPressed: _busy ? null : _toggleVoice, tooltip: _listening ? 'إيقاف التسجيل' : 'إدخال صوتي', icon: Icon(_listening ? Icons.mic : Icons.mic_none_rounded, color: _listening ? Colors.redAccent : null)),
               Container(width: 42, height: 42, decoration: BoxDecoration(color: Theme.of(context).colorScheme.primary, borderRadius: BorderRadius.circular(15)), child: IconButton(onPressed: _busy ? null : _send, icon: Icon(_busy ? Icons.hourglass_top_rounded : Icons.arrow_upward_rounded, color: Theme.of(context).brightness == Brightness.dark ? appBlack : Colors.white))),
@@ -492,7 +364,6 @@ class _ChatPageState extends State<ChatPage> {
           ListTile(leading: const Icon(Icons.person_outline), title: const Text('الملف الشخصي'), onTap: _openProfile),
           ListTile(leading: const Icon(Icons.card_giftcard_outlined), title: const Text('بطاقة دعوة صديق'), onTap: _openInvite),
           ListTile(leading: const Icon(Icons.tune_rounded), title: const Text('الإعدادات والتخصيص'), onTap: _openSettings),
-          ListTile(leading: const Icon(Icons.offline_bolt_rounded), title: const Text('المكتبة والذكاء المحلي'), onTap: _openOfflineAssets),
           const Divider(height: 14),
           const Padding(padding: EdgeInsets.fromLTRB(18, 8, 18, 6), child: Text('المحادثات الأخيرة', style: TextStyle(color: appMuted, fontWeight: FontWeight.w800, fontSize: 12))),
           Expanded(child: _conversations.isEmpty ? const Center(child: Text('لا توجد محادثات سابقة', style: TextStyle(color: appMuted))) : ListView.builder(itemCount: _conversations.length, itemBuilder: (context, index) {
