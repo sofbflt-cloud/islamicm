@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:background_downloader/background_downloader.dart' hide Database;
 import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_archive/flutter_archive.dart';
 import 'package:llama_flutter_android/llama_flutter_android.dart' as llama;
 import 'package:http/http.dart' as http;
@@ -19,6 +20,84 @@ const shamelaMediaFireShareUrl =
 const shamelaOfficialDatabaseUrl =
     'https://dev.shamela.ws/downloads/shamela-database-1448.zip';
 
+
+class DeviceRuntimeStats {
+  const DeviceRuntimeStats({
+    required this.totalRamBytes,
+    required this.availableRamBytes,
+    required this.memoryThresholdBytes,
+    required this.lowMemory,
+    required this.lowRamDevice,
+    required this.maxHeapBytes,
+    required this.totalStorageBytes,
+    required this.availableStorageBytes,
+  });
+
+  final int totalRamBytes;
+  final int availableRamBytes;
+  final int memoryThresholdBytes;
+  final bool lowMemory;
+  final bool lowRamDevice;
+  final int maxHeapBytes;
+  final int totalStorageBytes;
+  final int availableStorageBytes;
+
+  static DeviceRuntimeStats? tryParse(Object? value) {
+    if (value is! Map) return null;
+    int number(String key) => (value[key] as num?)?.toInt() ?? 0;
+    bool flag(String key) => value[key] == true;
+    final totalRam = number('totalRamBytes');
+    final availableRam = number('availableRamBytes');
+    final totalStorage = number('totalStorageBytes');
+    final availableStorage = number('availableStorageBytes');
+    if (totalRam <= 0 || availableRam < 0 || totalStorage <= 0 || availableStorage < 0) {
+      return null;
+    }
+    return DeviceRuntimeStats(
+      totalRamBytes: totalRam,
+      availableRamBytes: availableRam,
+      memoryThresholdBytes: number('memoryThresholdBytes'),
+      lowMemory: flag('lowMemory'),
+      lowRamDevice: flag('lowRamDevice'),
+      maxHeapBytes: number('maxHeapBytes'),
+      totalStorageBytes: totalStorage,
+      availableStorageBytes: availableStorage,
+    );
+  }
+}
+
+const MethodChannel _deviceRuntimeChannel =
+    MethodChannel('com.mouhamed.muslim_ai/device');
+
+Future<DeviceRuntimeStats?> readDeviceRuntimeStats() async {
+  if (!Platform.isAndroid) return null;
+  try {
+    final value = await _deviceRuntimeChannel
+        .invokeMethod<Object?>('deviceStats')
+        .timeout(const Duration(seconds: 3));
+    return DeviceRuntimeStats.tryParse(value);
+  } on PlatformException {
+    return null;
+  } on MissingPluginException {
+    return null;
+  } on TimeoutException {
+    return null;
+  }
+}
+
+String formatStorageBytes(int? value) {
+  if (value == null || value < 0) return 'غير متاح';
+  if (value < 1024) return '$value B';
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  var amount = value / 1024;
+  var unit = 0;
+  while (amount >= 1024 && unit < units.length - 1) {
+    amount /= 1024;
+    unit += 1;
+  }
+  final digits = amount >= 100 ? 0 : (amount >= 10 ? 1 : 2);
+  return amount.toStringAsFixed(digits) + ' ' + units[unit];
+}
 
 Future<void>? _persistentDownloaderStart;
 
@@ -46,6 +125,10 @@ class OfflineLibraryDownloadState {
     this.status,
     this.progress = 0,
     this.extractProgress = 0,
+    this.expectedBytes,
+    this.downloadedBytes = 0,
+    this.networkSpeedMbPerSecond,
+    this.timeRemaining,
     this.installed = false,
     this.installing = false,
     this.error,
@@ -54,6 +137,10 @@ class OfflineLibraryDownloadState {
   final TaskStatus? status;
   final double progress;
   final double extractProgress;
+  final int? expectedBytes;
+  final int downloadedBytes;
+  final double? networkSpeedMbPerSecond;
+  final Duration? timeRemaining;
   final bool installed;
   final bool installing;
   final String? error;
@@ -303,6 +390,12 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
       downloadState.value = OfflineLibraryDownloadState(
         status: TaskStatus.running,
         progress: update.progress.clamp(0.0, 1.0).toDouble(),
+        expectedBytes: update.hasExpectedFileSize ? update.expectedFileSize : downloadState.value.expectedBytes,
+        downloadedBytes: update.hasExpectedFileSize
+            ? (update.expectedFileSize * update.progress.clamp(0.0, 1.0)).round()
+            : downloadState.value.downloadedBytes,
+        networkSpeedMbPerSecond: update.hasNetworkSpeed ? update.networkSpeed : downloadState.value.networkSpeedMbPerSecond,
+        timeRemaining: update.hasTimeRemaining ? update.timeRemaining : downloadState.value.timeRemaining,
       );
       return;
     }
@@ -349,6 +442,52 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
 
   Future<File> get _libraryArchiveFile async =>
       File(p.join((await _libraryDownloadDirectory()).path, _libraryArchiveName));
+
+  Future<int> get installedSizeBytes async {
+    final root = await _libraryDirectory;
+    if (!await root.exists()) return 0;
+    var total = 0;
+    await for (final entity in root.list(recursive: true, followLinks: false)) {
+      if (entity is File) {
+        try {
+          total += await entity.length();
+        } on FileSystemException {
+          // Ignore files removed while taking the size snapshot.
+        }
+      }
+    }
+    return total;
+  }
+
+  Future<int> get downloadedArchiveSizeBytes async {
+    final archive = await _libraryArchiveFile;
+    if (!await archive.exists()) return 0;
+    try {
+      return await archive.length();
+    } on FileSystemException {
+      return 0;
+    }
+  }
+
+  Future<bool> _controlLibraryTask(
+    Future<bool> Function(DownloadTask task) action,
+  ) async {
+    await ensurePersistentDownloaderStarted();
+    final task = await FileDownloader().taskForId(_libraryTaskId);
+    if (task is! DownloadTask) return false;
+    final changed = await action(task);
+    await refreshDownloadState();
+    return changed;
+  }
+
+  Future<bool> pauseDownload() =>
+      _controlLibraryTask((task) => FileDownloader().pause(task));
+
+  Future<bool> resumeDownload() =>
+      _controlLibraryTask((task) => FileDownloader().resume(task));
+
+  Future<bool> cancelDownload() =>
+      _controlLibraryTask((task) => FileDownloader().cancel(task));
 
   Future<void> refreshDownloadState() async {
     final installed = await isInstalled;
@@ -552,7 +691,43 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
       }
 
       final installed = await _libraryDirectory;
+      final stagedSpecsForInstall = stagedSpecs
+          .map((item) => _SqliteTableSpec(
+                databasePath: item.databasePath.replaceFirst(staging!.path, installed.path),
+                databaseName: item.databaseName,
+                table: item.table,
+                textColumns: item.textColumns,
+                titleColumn: item.titleColumn,
+                pageColumn: item.pageColumn,
+              ))
+          .toList(growable: false);
+
+      // Write the index before touching the currently installed library.
+      final stagedIndex = File(p.join(staging.path, '.muslim-library-index.json'));
+      await stagedIndex.writeAsString(
+        jsonEncode({
+          'schemaVersion': 1,
+          'createdAt': DateTime.now().toUtc().toIso8601String(),
+          'tables': stagedSpecsForInstall.map((item) => item.toJson()).toList(),
+          'narratorEntries': stagedNarratorCount,
+        }),
+        flush: true,
+      );
+
       final backup = Directory(p.join(support.path, 'shamela-backup'));
+      if (await backup.exists()) await backup.delete(recursive: true);
+      final hadInstalledLibrary = await installed.exists();
+      if (hadInstalledLibrary) await installed.rename(backup.path);
+
+      try {
+        await staging.rename(installed.path);
+      } catch (_) {
+        if (hadInstalledLibrary && await backup.exists() && !await installed.exists()) {
+          await backup.rename(installed.path);
+        }
+        rethrow;
+      }
+
       if (await backup.exists()) await backup.delete(recursive: true);
       if (await installed.exists()) await installed.rename(backup.path);
 
@@ -1114,12 +1289,20 @@ class OfflineModelDownloadState {
   const OfflineModelDownloadState({
     this.status,
     this.progress = 0,
+    this.expectedBytes,
+    this.downloadedBytes = 0,
+    this.networkSpeedMbPerSecond,
+    this.timeRemaining,
     this.downloaded = false,
     this.error,
   });
 
   final TaskStatus? status;
   final double progress;
+  final int? expectedBytes;
+  final int downloadedBytes;
+  final double? networkSpeedMbPerSecond;
+  final Duration? timeRemaining;
   final bool downloaded;
   final String? error;
 
