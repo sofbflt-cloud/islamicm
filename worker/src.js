@@ -1816,7 +1816,7 @@ async function runAiDiagnostics(env) {
         authorId: user.id, authorName: user.username, content: body.content,
         visibility: body.visibility || 'public', tags: body.tags
       });
-      return json({ ok: true, post: result }, { status: 201 });
+      return json({ ok: true, post: result }, 201);
     } catch (error) {
       const code = error?.message || 'COMMUNITY_POST_FAILED';
       return fail(code === 'INVALID_POST_VISIBILITY' ? 'خصوصية المنشور غير صالحة.' : 'اكتب منشوراً بين حرفين و4000 حرف.', 400, code);
@@ -1842,7 +1842,7 @@ async function runAiDiagnostics(env) {
         postId: communityCommentsMatch[1], authorId: user.id, authorName: user.username,
         content: body.content, parentId: body.parent_id || null
       });
-      return json({ ok: true, comment }, { status: 201 });
+      return json({ ok: true, comment }, 201);
     } catch (error) {
       const code = error?.message || 'COMMUNITY_COMMENT_FAILED';
       return fail(code === 'COMMUNITY_POST_NOT_FOUND' ? 'المنشور غير متاح.' : 'تعليق غير صالح أو رد على تعليق غير موجود.', 400, code);
