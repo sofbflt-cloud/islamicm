@@ -187,7 +187,7 @@ jobs:
           test -n "$APKSIGNER"
           "$APKSIGNER" verify --verbose --print-certs "$APK" | tee android-apk-signing.txt
           expected_sha1="$(keytool -list -v -keystore "$HOME/.config/.android/debug.keystore" -storepass android -alias androiddebugkey | awk '/SHA1:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-          actual_sha1="$(awk -F': ' '/Signer #1 certificate SHA-1 digest:/{print $2; exit}' android-apk-signing.txt | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          actual_sha1="$(grep -E 'certificate SHA-1 digest:' android-apk-signing.txt | head -n 1 | sed 's/.*certificate SHA-1 digest: //' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
           test -n "$actual_sha1"
           if [ "$actual_sha1" != "$expected_sha1" ]; then
             echo "APK signature SHA-1 does not match the Google OAuth signing key."
