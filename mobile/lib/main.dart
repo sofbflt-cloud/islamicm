@@ -3,17 +3,24 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'api_client.dart';
 import 'chat_page.dart';
+import 'offline_services.dart';
 
-const Color appBlack = Color(0xFF050505);
-const Color appPanel = Color(0xFF121212);
-const Color appPanel2 = Color(0xFF1D1D1D);
-const Color appMuted = Color(0xFFA1A1A1);
-const Color appBlue = Color(0xFFFFFFFF);
-const Color appLine = Color(0xFF2B2B2B);
+const Color appBlack = Color(0xFF0B0B0C);
+const Color appPanel = Color(0xFF171719);
+const Color appPanel2 = Color(0xFF222225);
+const Color appMuted = Color(0xFF9B9BA2);
+const Color appBlue = Color(0xFFECECEC);
+const Color appLine = Color(0xFF2A2A2E);
 final ValueNotifier<ThemeMode> appThemeMode = ValueNotifier(ThemeMode.dark);
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Restore persistent native downloads before the user opens the library.
+  try {
+    await OfflineModelService.instance.initializeBackgroundDownloads();
+  } catch (_) {
+    // The app remains usable if background-download initialization is unavailable.
+  }
   runApp(const MuslimApp());
 }
 
@@ -81,87 +88,102 @@ class MuslimApp extends StatelessWidget {
   const MuslimApp({super.key});
 
   ThemeData _theme() {
-    const foreground = Color(0xFFF7F7F7);
+    const foreground = Color(0xFFF4F4F5);
     final base = ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
       fontFamily: 'sans-serif',
+      visualDensity: VisualDensity.standard,
     );
     final colors = base.colorScheme.copyWith(
       primary: Colors.white,
       onPrimary: appBlack,
-      secondary: Colors.white,
+      secondary: const Color(0xFFD6D6D8),
       onSecondary: appBlack,
       surface: appPanel,
       onSurface: foreground,
       outline: appLine,
+      surfaceContainerHighest: appPanel2,
+    );
+    final textTheme = base.textTheme.apply(
+      fontFamily: 'sans-serif',
+      bodyColor: foreground,
+      displayColor: foreground,
+    ).copyWith(
+      displayLarge: base.textTheme.displayLarge?.copyWith(fontSize: 32, fontWeight: FontWeight.w800, letterSpacing: -0.8),
+      displayMedium: base.textTheme.displayMedium?.copyWith(fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -0.6),
+      headlineLarge: base.textTheme.headlineLarge?.copyWith(fontSize: 25, fontWeight: FontWeight.w800, letterSpacing: -0.4),
+      headlineMedium: base.textTheme.headlineMedium?.copyWith(fontSize: 22, fontWeight: FontWeight.w800),
+      headlineSmall: base.textTheme.headlineSmall?.copyWith(fontSize: 20, fontWeight: FontWeight.w750),
+      titleLarge: base.textTheme.titleLarge?.copyWith(fontSize: 18, fontWeight: FontWeight.w750),
+      titleMedium: base.textTheme.titleMedium?.copyWith(fontSize: 15, fontWeight: FontWeight.w700),
+      bodyLarge: base.textTheme.bodyLarge?.copyWith(fontSize: 15, fontWeight: FontWeight.w500, height: 1.65),
+      bodyMedium: base.textTheme.bodyMedium?.copyWith(fontSize: 14, fontWeight: FontWeight.w400, height: 1.55),
+      bodySmall: base.textTheme.bodySmall?.copyWith(fontSize: 12, fontWeight: FontWeight.w400, height: 1.45),
+      labelLarge: base.textTheme.labelLarge?.copyWith(fontSize: 13, fontWeight: FontWeight.w700),
     );
     return base.copyWith(
       colorScheme: colors,
       scaffoldBackgroundColor: appBlack,
       canvasColor: appBlack,
-      textTheme: base.textTheme.apply(
-        fontFamily: 'sans-serif',
-        bodyColor: foreground,
-        displayColor: Colors.white,
-      ).copyWith(
-        displayLarge: base.textTheme.displayLarge?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -0.8),
-        headlineLarge: base.textTheme.headlineLarge?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -0.5),
-        headlineMedium: base.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800),
-        titleLarge: base.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
-        titleMedium: base.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-        bodyLarge: base.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w600, height: 1.55),
-        bodyMedium: base.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500, height: 1.5),
-      ),
+      textTheme: textTheme,
       appBarTheme: const AppBarTheme(
         backgroundColor: appBlack,
         foregroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
-        centerTitle: true,
-        titleTextStyle: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800),
+        scrolledUnderElevation: 0,
+        centerTitle: false,
+        titleSpacing: 18,
+        toolbarHeight: 58,
+        titleTextStyle: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700, letterSpacing: -.2),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: appPanel,
-        hintStyle: const TextStyle(color: appMuted, fontWeight: FontWeight.w600),
-        labelStyle: const TextStyle(fontWeight: FontWeight.w700),
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
-        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
-        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: const BorderSide(color: Colors.white, width: 1.2)),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+        hintStyle: const TextStyle(color: appMuted, fontWeight: FontWeight.w500, fontSize: 14),
+        labelStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none),
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: const BorderSide(color: appLine, width: .7)),
+        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: const BorderSide(color: Color(0xFF77777D), width: 1)),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       ),
       cardTheme: CardThemeData(
         color: appPanel,
         elevation: 0,
+        margin: EdgeInsets.zero,
+        clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-          side: const BorderSide(color: appLine, width: 0.7),
+          borderRadius: BorderRadius.circular(20),
+          side: const BorderSide(color: appLine, width: .65),
         ),
       ),
       chipTheme: base.chipTheme.copyWith(
-        backgroundColor: appPanel,
-        selectedColor: appPanel2,
-        side: const BorderSide(color: appLine),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
-        labelStyle: const TextStyle(color: foreground, fontWeight: FontWeight.w700),
+        backgroundColor: appPanel2,
+        selectedColor: const Color(0xFF303034),
+        side: const BorderSide(color: appLine, width: .7),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        labelStyle: const TextStyle(color: foreground, fontWeight: FontWeight.w600, fontSize: 12),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: Colors.white,
           foregroundColor: appBlack,
-          minimumSize: const Size(48, 50),
-          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          disabledBackgroundColor: const Color(0xFF424247),
+          disabledForegroundColor: const Color(0xFFB8B8BC),
+          minimumSize: const Size(48, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17)),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: Colors.white,
           side: const BorderSide(color: appLine),
-          minimumSize: const Size(46, 48),
-          textStyle: const TextStyle(fontWeight: FontWeight.w700),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          minimumSize: const Size(46, 46),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17)),
         ),
       ),
       dividerColor: appLine,
@@ -173,8 +195,8 @@ class MuslimApp extends StatelessWidget {
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         backgroundColor: appPanel2,
-        contentTextStyle: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        contentTextStyle: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500, fontSize: 13),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
     );
   }
