@@ -737,6 +737,326 @@ async function generateAnswer(env, input, instructions, preferences) {
   };
 }
 
+export class QafAuth extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.ready = ctx.blockConcurrencyWhile(async () => {
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY, username TEXT NOT NULL, email TEXT NOT NULL,
+        password_hash TEXT NOT NULL, password_salt TEXT NOT NULL,
+        verified_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        invite_code TEXT, referred_by TEXT
+      )`);
+      try { ctx.storage.sql.exec('ALTER TABLE users ADD COLUMN invite_code TEXT'); } catch { /* already exists */ }
+      try { ctx.storage.sql.exec('ALTER TABLE users ADD COLUMN referred_by TEXT'); } catch { /* already exists */ }
+      try { ctx.storage.sql.exec('ALTER TABLE users ADD COLUMN google_sub TEXT'); } catch { /* already exists */ }
+      ctx.storage.sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_unique ON users(google_sub) WHERE google_sub IS NOT NULL');
+      ctx.storage.sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_username_unique ON users(lower(username))');
+      ctx.storage.sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique ON users(lower(email))');
+      ctx.storage.sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_invite_unique ON users(invite_code)');
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS otp_codes (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL, purpose TEXT NOT NULL,
+        code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, consumed_at INTEGER
+      )`);
+      ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS otp_lookup ON otp_codes(user_id, purpose, created_at)');
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS sessions (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL, token_hash TEXT NOT NULL,
+        expires_at INTEGER NOT NULL, created_at TEXT NOT NULL, revoked_at TEXT
+      )`);
+      ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS sessions_lookup ON sessions(user_id, token_hash, expires_at)');
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS login_attempts (
+        identifier TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0,
+        window_started INTEGER NOT NULL, blocked_until INTEGER NOT NULL DEFAULT 0
+      )`);
+    });
+  }
+
+  userById(id) {
+    const user = this.ctx.storage.sql.exec(
+      'SELECT id, username, email, verified_at, created_at, invite_code, referred_by FROM users WHERE id = ?', id
+    ).toArray()[0];
+    if (!user) return null;
+    const referrals = this.ctx.storage.sql.exec('SELECT COUNT(*) AS total FROM users WHERE referred_by = ?', user.id).one();
+    return { ...user, referral_count: referrals?.total || 0 };
+  }
+
+  async issueCode(user, purpose) {
+    const now = Date.now();
+    const recent = this.ctx.storage.sql.exec(
+      'SELECT COUNT(*) AS n FROM otp_codes WHERE user_id = ? AND purpose = ? AND created_at >= ?',
+      user.id, purpose, now - 60 * 60 * 1000
+    ).one();
+    if ((recent?.n || 0) >= 5) throw new Error('OTP_RATE_LIMIT');
+    const code = randomCode();
+    const codeHash = await sha256(`${this.env.JWT_SECRET}:${user.id}:${purpose}:${code}`);
+    this.ctx.storage.sql.exec('UPDATE otp_codes SET consumed_at = ? WHERE user_id = ? AND purpose = ? AND consumed_at IS NULL', now, user.id, purpose);
+    this.ctx.storage.sql.exec(
+      'INSERT INTO otp_codes (id, user_id, purpose, code_hash, expires_at, attempts, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)',
+      uid(), user.id, purpose, codeHash, now + 10 * 60 * 1000, now
+    );
+    const isVerify = purpose === 'verify_email';
+    const subject = isVerify ? 'رمز تفعيل حساب مسلم' : 'رمز إعادة تعيين كلمة المرور';
+    const html = `<div dir="rtl" style="font-family:Arial,sans-serif;background:#111;color:#fff;padding:28px;border-radius:16px"><h2>مسلم | م</h2><p>${isVerify ? 'رمز تأكيد البريد الإلكتروني' : 'رمز إعادة تعيين كلمة المرور'}:</p><div style="font-size:32px;letter-spacing:8px;font-weight:bold;background:#242424;padding:18px;border-radius:12px;text-align:center">${code}</div><p>صلاحية الرمز 10 دقائق. لا تشاركه مع أي شخص.</p></div>`;
+    await sendSmtpEmail(this.env, user.email, subject, `رمزك: ${code}\nصالح لمدة 10 دقائق. لا تشاركه مع أي شخص.`, html);
+  }
+
+  async verifyCode(userId, purpose, code) {
+    const row = this.ctx.storage.sql.exec(
+      'SELECT id, code_hash, expires_at, attempts FROM otp_codes WHERE user_id = ? AND purpose = ? AND consumed_at IS NULL ORDER BY created_at DESC LIMIT 1', userId, purpose
+    ).toArray()[0];
+    if (!row || row.expires_at < Date.now() || row.attempts >= 6) return false;
+    const hash = await sha256(`${this.env.JWT_SECRET}:${userId}:${purpose}:${code}`);
+    if (hash !== row.code_hash) {
+      this.ctx.storage.sql.exec('UPDATE otp_codes SET attempts = attempts + 1 WHERE id = ?', row.id);
+      return false;
+    }
+    this.ctx.storage.sql.exec('UPDATE otp_codes SET consumed_at = ? WHERE id = ?', Date.now(), row.id);
+    return true;
+  }
+
+  async createSession(user) {
+    const expiresAt = Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 14;
+    const token = await signToken({ sub: user.id, username: user.username, exp: expiresAt }, this.env.JWT_SECRET);
+    this.ctx.storage.sql.exec(
+      'INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)',
+      uid(), user.id, await sha256(token), expiresAt * 1000, nowIso()
+    );
+    return token;
+  }
+
+  async googleLogin({ id_token, invite_code }) {
+    let identity;
+    try {
+      identity = await verifyGoogleIdToken(id_token, String(this.env.GOOGLE_CLIENT_ID || '').trim());
+    } catch (error) {
+      const unavailable = ['GOOGLE_KEYS_UNAVAILABLE'].includes(error.message);
+      return {
+        status: unavailable ? 503 : 401,
+        error: unavailable
+          ? 'تعذر التحقق من خدمة Google حالياً. حاول مرة أخرى.'
+          : 'تعذر التحقق من حساب Google. أعد تسجيل الدخول وحاول مجدداً.'
+      };
+    }
+
+    let user = this.ctx.storage.sql.exec(
+      'SELECT id, username, email, verified_at, google_sub FROM users WHERE google_sub = ? LIMIT 1',
+      identity.sub
+    ).toArray()[0];
+
+    if (!user) {
+      user = this.ctx.storage.sql.exec(
+        'SELECT id, username, email, verified_at, google_sub FROM users WHERE lower(email) = lower(?) LIMIT 1',
+        identity.email
+      ).toArray()[0];
+
+      if (user) {
+        if (user.google_sub && user.google_sub !== identity.sub) {
+          return { status: 409, error: 'هذا البريد مرتبط بحساب Google آخر. سجّل الدخول بالطريقة المرتبطة بحسابك الحالي.' };
+        }
+        const now = nowIso();
+        this.ctx.storage.sql.exec(
+          'UPDATE users SET google_sub = ?, verified_at = COALESCE(verified_at, ?), updated_at = ? WHERE id = ?',
+          identity.sub, now, now, user.id
+        );
+      } else {
+        let referredBy = null;
+        const invite = String(invite_code || '').trim().toUpperCase();
+        if (invite) {
+          const inviter = this.ctx.storage.sql.exec(
+            'SELECT id FROM users WHERE upper(invite_code) = ?',
+            invite
+          ).toArray()[0];
+          if (inviter) referredBy = inviter.id;
+        }
+
+        const prefix = identity.email.split('@')[0].toLowerCase().replace(/[^a-z0-9_.-]/g, '').slice(0, 14);
+        let username = prefix.length >= 3 ? prefix : 'user' + identity.sub.slice(-8);
+        let available = false;
+        for (let attempt = 0; attempt < 10; attempt += 1) {
+          const collision = this.ctx.storage.sql.exec(
+            'SELECT id FROM users WHERE lower(username) = lower(?) LIMIT 1',
+            username
+          ).toArray()[0];
+          if (!collision) { available = true; break; }
+          username = (prefix.slice(0, 10) || 'member') + '_' + randomInviteCode().slice(0, 6).toLowerCase();
+        }
+        if (!available) return { status: 409, error: 'تعذر إنشاء اسم مستخدم تلقائي. تواصل مع الدعم.' };
+
+        const id = uid();
+        const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+        const passwordHash = hex(crypto.getRandomValues(new Uint8Array(32)));
+        const now = nowIso();
+        try {
+          this.ctx.storage.sql.exec(
+            'INSERT INTO users (id, username, email, password_hash, password_salt, verified_at, created_at, updated_at, invite_code, referred_by, google_sub) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            id, username, identity.email, passwordHash, salt, now, now, now, randomInviteCode(), referredBy, identity.sub
+          );
+          user = { id, username, email: identity.email, verified_at: now, google_sub: identity.sub };
+        } catch {
+          const raced = this.ctx.storage.sql.exec(
+            'SELECT id, username, email, verified_at, google_sub FROM users WHERE lower(email) = lower(?) LIMIT 1',
+            identity.email
+          ).toArray()[0];
+          if (!raced || (raced.google_sub && raced.google_sub !== identity.sub)) {
+            return { status: 409, error: 'تعذر إنشاء الحساب بهذا البريد. جرّب تسجيل الدخول أو تواصل مع الدعم.' };
+          }
+          const nowAfterRace = nowIso();
+          this.ctx.storage.sql.exec(
+            'UPDATE users SET google_sub = ?, verified_at = COALESCE(verified_at, ?), updated_at = ? WHERE id = ?',
+            identity.sub, nowAfterRace, nowAfterRace, raced.id
+          );
+          user = raced;
+        }
+      }
+    }
+
+    const sessionUser = this.userById(user.id);
+    if (!sessionUser) return { status: 500, error: 'تعذر تحميل الحساب بعد تسجيل الدخول.' };
+    return {
+      status: 200,
+      ok: true,
+      token: await this.createSession(sessionUser),
+      user: sessionUser
+    };
+  }
+
+  async register({ username, email, password, invite_code }) {
+    username = String(username || '').trim();
+    email = String(email || '').trim().toLowerCase();
+    invite_code = String(invite_code || '').trim().toUpperCase();
+    if (!validateUsername(username)) return { status: 400, error: 'اسم المستخدم يجب أن يتكون من 3 إلى 24 حرفاً أو رقماً باللغة الإنجليزية.' };
+    if (!validateEmail(email)) return { status: 400, error: 'البريد الإلكتروني غير صحيح.' };
+    if (!validatePassword(password)) return { status: 400, error: 'كلمة المرور يجب أن تحتوي 10 أحرف على الأقل وحرفاً ورقماً.' };
+    const existing = this.ctx.storage.sql.exec(
+      'SELECT id, username, email, verified_at FROM users WHERE lower(username) = lower(?) OR lower(email) = lower(?) LIMIT 1', username, email
+    ).toArray()[0];
+    if (existing) {
+      if (!existing.verified_at && existing.email === email && existing.username === username) {
+        try {
+          await this.issueCode(existing, 'verify_email');
+          return { status: 202, ok: true, verification_required: true, email_masked: email.replace(/^(.).+(@.*)$/, '$1***$2') };
+        } catch (error) {
+          return { status: error.message === 'OTP_RATE_LIMIT' ? 429 : 503, error: error.message === 'OTP_RATE_LIMIT' ? 'تم تجاوز عدد طلبات الرموز. حاول لاحقاً.' : otpDeliveryMessage(error, 'تعذر إرسال البريد. تحقق من إعدادات SMTP ثم حاول مجدداً.') };
+        }
+      }
+      return { status: 409, error: 'اسم المستخدم أو البريد مستخدم بالفعل.' };
+    }
+    let referredBy = null;
+    if (invite_code) {
+      const inviter = this.ctx.storage.sql.exec('SELECT id FROM users WHERE upper(invite_code) = ?', invite_code).toArray()[0];
+      if (inviter) referredBy = inviter.id;
+    }
+    const id = uid();
+    const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+    const passwordHash = await derivePassword(password, salt);
+    const code = randomInviteCode();
+    const now = nowIso();
+    try {
+      this.ctx.storage.sql.exec(
+        'INSERT INTO users (id, username, email, password_hash, password_salt, verified_at, created_at, updated_at, invite_code, referred_by) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)',
+        id, username, email, passwordHash, salt, now, now, code, referredBy
+      );
+    } catch { return { status: 409, error: 'اسم المستخدم أو البريد مستخدم بالفعل.' }; }
+    try {
+      await this.issueCode({ id, username, email }, 'verify_email');
+    } catch (error) {
+      return { status: error.message === 'OTP_RATE_LIMIT' ? 429 : 503, error: error.message === 'OTP_RATE_LIMIT' ? 'تم تجاوز عدد طلبات الرموز. حاول لاحقاً.' : otpDeliveryMessage(error, 'تم حفظ الحساب، لكن تعذر إرسال رمز التحقق. استخدم خيار إعادة الإرسال بعد تصحيح إعداد البريد.') };
+    }
+    return { status: 201, ok: true, verification_required: true, email_masked: email.replace(/^(.).+(@.*)$/, '$1***$2') };
+  }
+
+  async verify({ email, code }) {
+    email = String(email || '').trim().toLowerCase();
+    code = String(code || '').trim();
+    const user = this.ctx.storage.sql.exec('SELECT id, username, email, verified_at FROM users WHERE lower(email) = lower(?)', email).toArray()[0];
+    if (!user || !/^\d{6}$/.test(code)) return { status: 400, error: 'رمز التحقق غير صحيح أو منتهي الصلاحية.' };
+    if (!(await this.verifyCode(user.id, 'verify_email', code))) return { status: 400, error: 'رمز التحقق غير صحيح أو منتهي الصلاحية.' };
+    const now = nowIso();
+    this.ctx.storage.sql.exec('UPDATE users SET verified_at = ?, updated_at = ? WHERE id = ?', now, now, user.id);
+    const token = await this.createSession(user);
+    return { status: 200, ok: true, token, user: this.userById(user.id) };
+  }
+
+  async login({ identifier, password }) {
+    identifier = String(identifier || '').trim();
+    const identity = identifier.toLowerCase().slice(0, 260);
+    const now = Date.now();
+    const attempt = this.ctx.storage.sql.exec('SELECT failures, window_started, blocked_until FROM login_attempts WHERE identifier = ?', identity).toArray()[0];
+    if (attempt?.blocked_until > now) return { status: 429, error: 'محاولات كثيرة غير ناجحة. انتظر 15 دقيقة ثم حاول مجدداً.' };
+    const user = this.ctx.storage.sql.exec(
+      'SELECT id, username, email, password_hash, password_salt, verified_at FROM users WHERE lower(email) = lower(?) OR lower(username) = lower(?) LIMIT 1', identifier, identifier
+    ).toArray()[0];
+    const valid = user && await derivePassword(String(password || ''), user.password_salt) === user.password_hash;
+    if (!valid) {
+      const inWindow = attempt && now - attempt.window_started < 15 * 60 * 1000;
+      const failures = inWindow ? (attempt.failures || 0) + 1 : 1;
+      const windowStarted = inWindow ? attempt.window_started : now;
+      const blockedUntil = failures >= 10 ? now + 15 * 60 * 1000 : 0;
+      this.ctx.storage.sql.exec('INSERT INTO login_attempts (identifier, failures, window_started, blocked_until) VALUES (?, ?, ?, ?) ON CONFLICT(identifier) DO UPDATE SET failures = excluded.failures, window_started = excluded.window_started, blocked_until = excluded.blocked_until', identity, failures, windowStarted, blockedUntil);
+      return { status: blockedUntil ? 429 : 401, error: blockedUntil ? 'تم إيقاف المحاولات مؤقتاً بسبب تكرار بيانات الدخول الخاطئة.' : 'بيانات الدخول غير صحيحة.' };
+    }
+    this.ctx.storage.sql.exec('DELETE FROM login_attempts WHERE identifier = ?', identity);
+    if (!user.verified_at) return { status: 403, error: 'يجب تأكيد البريد الإلكتروني قبل تسجيل الدخول.', code: 'EMAIL_NOT_VERIFIED' };
+    return { status: 200, ok: true, token: await this.createSession(user), user: this.userById(user.id) };
+  }
+
+  async resend({ email }) {
+    email = String(email || '').trim().toLowerCase();
+    const user = this.ctx.storage.sql.exec('SELECT id, username, email, verified_at FROM users WHERE lower(email) = lower(?)', email).toArray()[0];
+    if (!user) return { status: 200, ok: true, message: 'إذا كان الحساب موجوداً فسيتم إرسال الرمز.' };
+    if (user.verified_at) return { status: 409, error: 'الحساب مفعل بالفعل.' };
+    try { await this.issueCode(user, 'verify_email'); return { status: 200, ok: true, message: 'تم إرسال رمز جديد.' }; }
+    catch (error) { return { status: error.message === 'OTP_RATE_LIMIT' ? 429 : 503, error: error.message === 'OTP_RATE_LIMIT' ? 'تم تجاوز عدد طلبات الرموز. حاول لاحقاً.' : otpDeliveryMessage(error, 'تعذر إرسال البريد حالياً.') }; }
+  }
+
+  async forgot({ email }) {
+    email = String(email || '').trim().toLowerCase();
+    const user = this.ctx.storage.sql.exec('SELECT id, username, email FROM users WHERE lower(email) = lower(?) AND verified_at IS NOT NULL', email).toArray()[0];
+    if (user) {
+      try { await this.issueCode(user, 'reset_password'); }
+      catch (error) { return { status: error.message === 'OTP_RATE_LIMIT' ? 429 : 503, error: error.message === 'OTP_RATE_LIMIT' ? 'تم تجاوز عدد طلبات الرموز. حاول لاحقاً.' : 'تعذر إرسال البريد حالياً.' }; }
+    }
+    return { status: 200, ok: true, message: 'إذا كان البريد مرتبطاً بحساب مفعل فسيصلك رمز إعادة التعيين.' };
+  }
+
+  async reset({ email, code, password }) {
+    email = String(email || '').trim().toLowerCase();
+    code = String(code || '').trim();
+    if (!validatePassword(password)) return { status: 400, error: 'كلمة المرور يجب أن تحتوي 10 أحرف على الأقل وحرفاً ورقماً.' };
+    const user = this.ctx.storage.sql.exec('SELECT id FROM users WHERE lower(email) = lower(?) AND verified_at IS NOT NULL', email).toArray()[0];
+    if (!user || !/^\d{6}$/.test(code) || !(await this.verifyCode(user.id, 'reset_password', code))) return { status: 400, error: 'رمز التحقق غير صحيح أو منتهي الصلاحية.' };
+    const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+    const passwordHash = await derivePassword(password, salt);
+    this.ctx.storage.sql.exec('UPDATE users SET password_hash = ?, password_salt = ?, updated_at = ? WHERE id = ?', passwordHash, salt, nowIso(), user.id);
+    this.ctx.storage.sql.exec('UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', nowIso(), user.id);
+    return { status: 200, ok: true, message: 'تم تغيير كلمة المرور. سجل الدخول من جديد.' };
+  }
+
+  async authenticate(token) {
+    const payload = await verifyToken(token, this.env.JWT_SECRET);
+    if (!payload) return null;
+    const tokenHash = await sha256(token);
+    const session = this.ctx.storage.sql.exec(
+      'SELECT id FROM sessions WHERE user_id = ? AND token_hash = ? AND revoked_at IS NULL AND expires_at > ?', payload.sub, tokenHash, Date.now()
+    ).toArray()[0];
+    return session ? this.userById(payload.sub) : null;
+  }
+
+  async logout(token) {
+    const tokenHash = await sha256(token);
+    this.ctx.storage.sql.exec('UPDATE sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL', nowIso(), tokenHash);
+    return { ok: true };
+  }
+
+  async deleteAccount(userId) {
+    this.ctx.storage.sql.exec('DELETE FROM sessions WHERE user_id = ?', userId);
+    this.ctx.storage.sql.exec('DELETE FROM otp_codes WHERE user_id = ?', userId);
+    this.ctx.storage.sql.exec('DELETE FROM users WHERE id = ?', userId);
+    return { ok: true };
+  }
+}
+
 export class QafUserData extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);

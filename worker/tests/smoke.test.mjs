@@ -41,12 +41,22 @@ const context = {
   fetch: (...args) => globalThis.fetch(...args),
 };
 vm.createContext(context);
-vm.runInContext(`${source}\nglobalThis.__workerForTest = __worker;`, context, { timeout: 5000 });
+vm.runInContext(`${source}\nglobalThis.__workerForTest = __worker; globalThis.__authClassForTest = QafAuth;`, context, { timeout: 5000 });
 const worker = context.__workerForTest;
 
 async function request(path, options = {}, env = {}) {
   return worker.fetch(new Request(`https://worker.test${path}`, options), env);
 }
+
+test('QafAuth Durable Object remains exported with the required account and session handlers', () => {
+  assert.equal(typeof context.__authClassForTest, 'function');
+  for (const method of [
+    'googleLogin', 'register', 'verify', 'login', 'resend',
+    'forgot', 'reset', 'authenticate', 'logout', 'deleteAccount'
+  ]) {
+    assert.equal(typeof context.__authClassForTest.prototype[method], 'function', `QafAuth.${method} must exist`);
+  }
+});
 
 test('health route exposes capability counts but never secret values', async () => {
   const response = await request('/health', {}, { AI: {} });
