@@ -105,7 +105,13 @@ jobs:
         run: python3 scripts/configure_android.py
       - name: Print Android signing fingerprints
         working-directory: mobile/android
-        run: ./gradlew signingReport
+        run: ./gradlew signingReport | tee "$GITHUB_WORKSPACE/android-signing-report.txt"
+      - name: Upload Android signing report
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-signing-report
+          path: android-signing-report.txt
+          retention-days: 7
       - name: Install dependencies
         working-directory: mobile
         run: flutter pub get
