@@ -47,14 +47,14 @@ if not query_exists:
 
 tree.write(MANIFEST, encoding="utf-8", xml_declaration=True)
 
-# flutter_secure_storage 11.x requires Android API 24+; share_plus 13.x
+# llama_flutter_android requires Android API 26+; preserve that minimum
 # requires recent Android Gradle/Kotlin tooling. Keep this patch idempotent.
 app_gradle = ANDROID_ROOT / "app/build.gradle.kts"
 if app_gradle.exists():
     source = app_gradle.read_text(encoding="utf-8")
-    source, count = re.subn(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 24", source, count=1)
+    source, count = re.subn(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 26", source, count=1)
     if count == 0:
-        source, count = re.subn(r"minSdk\s*=\s*\d+", "minSdk = 24", source, count=1)
+        source, count = re.subn(r"minSdk\s*=\s*\d+", "minSdk = 26", source, count=1)
     if count == 0 and "minSdk" not in source:
         raise SystemExit("Could not locate minSdk in android/app/build.gradle.kts")
     app_gradle.write_text(source, encoding="utf-8")
@@ -62,9 +62,9 @@ else:
     app_gradle = ANDROID_ROOT / "app/build.gradle"
     if app_gradle.exists():
         source = app_gradle.read_text(encoding="utf-8")
-        source, count = re.subn(r"minSdkVersion\s+flutter\.minSdkVersion", "minSdkVersion 24", source, count=1)
+        source, count = re.subn(r"minSdkVersion\s+flutter\.minSdkVersion", "minSdkVersion 26", source, count=1)
         if count == 0:
-            source, count = re.subn(r"minSdkVersion\s+\d+", "minSdkVersion 24", source, count=1)
+            source, count = re.subn(r"minSdkVersion\s+\d+", "minSdkVersion 26", source, count=1)
         if count == 0:
             raise SystemExit("Could not locate minSdkVersion in android/app/build.gradle")
         app_gradle.write_text(source, encoding="utf-8")
