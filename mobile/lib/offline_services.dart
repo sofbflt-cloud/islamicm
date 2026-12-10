@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:background_downloader/background_downloader.dart';
+import 'package:background_downloader/background_downloader.dart' hide Database;
 import 'package:flutter_archive/flutter_archive.dart';
 import 'package:llama_flutter_android/llama_flutter_android.dart' as llama;
 import 'package:http/http.dart' as http;
