@@ -1,14 +1,20 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:background_downloader/background_downloader.dart';
 import 'package:flutter_archive/flutter_archive.dart';
 import 'package:llama_flutter_android/llama_flutter_android.dart' as llama;
+import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
+import 'shamela_cp500.dart';
+
+const shamelaMediaFireShareUrl =
+    'https://www.mediafire.com/file/9qhrh41blhztann/shamela-linux-1448.11.zip/file';
 const shamelaOfficialDatabaseUrl =
     'https://dev.shamela.ws/downloads/shamela-database-1448.zip';
 
@@ -88,9 +94,9 @@ class LocalShamelaLibrary {
   LocalShamelaLibrary._();
   static final LocalShamelaLibrary instance = LocalShamelaLibrary._();
 
-  static const _maxDatabaseFiles = 500;
-  static const _maxTableSpecs = 350;
-  static const _maxSearchSpecs = 30;
+  static const _maxDatabaseFiles = 12000;
+  static const _maxTableSpecs = 12000;
+  static const _maxSearchSpecs = 120;
 
   Future<Directory> _supportDirectory() async {
     final support = await getApplicationSupportDirectory();
@@ -105,19 +111,91 @@ class LocalShamelaLibrary {
   Future<File> get _indexFile async =>
       File(p.join((await _libraryDirectory).path, '.muslim-library-index.json'));
 
+  Future<File> get _narratorIndexFile async =>
+      File(p.join((await _libraryDirectory).path, '.muslim-narrators.sqlite'));
+
   Future<int> get indexedTableCount async => (await _readIndex()).length;
 
   Future<int> get indexedDatabaseCount async =>
       (await _readIndex()).map((item) => item.databasePath).toSet().length;
 
+  Future<int> get indexedNarratorCount async {
+    final file = await _narratorIndexFile;
+    if (!await file.exists()) return 0;
+    Database? db;
+    try {
+      db = await openDatabase(file.path, readOnly: true, singleInstance: false);
+      final rows = await db.rawQuery('SELECT COUNT(*) AS total FROM narrator_records');
+      return (rows.first['total'] as int?) ?? 0;
+    } catch (_) {
+      return 0;
+    } finally {
+      await db?.close();
+    }
+  }
+
   Future<bool> get isInstalled async => (await _indexFile).exists();
 
   static bool isValidDownloadUrl(String value) {
     final uri = Uri.tryParse(value.trim());
-    return uri != null &&
-        uri.scheme.toLowerCase() == 'https' &&
-        uri.host.isNotEmpty &&
-        uri.userInfo.isEmpty;
+    if (uri == null || uri.scheme.toLowerCase() != 'https' ||
+        uri.host.isEmpty || uri.userInfo.isNotEmpty) return false;
+    final host = uri.host.toLowerCase();
+    final mediaFireShare = (host == 'mediafire.com' || host == 'www.mediafire.com') &&
+        uri.pathSegments.length >= 3 && uri.pathSegments.first == 'file';
+    final mediaFireDirect = host.endsWith('.mediafire.com');
+    final officialShamela = host == 'dev.shamela.ws' &&
+        uri.path.toLowerCase().startsWith('/downloads/');
+    return mediaFireShare || mediaFireDirect || officialShamela;
+  }
+
+  Future<String> _resolveArchiveUrl(String value) async {
+    final uri = Uri.parse(value.trim());
+    final host = uri.host.toLowerCase();
+    if (host != 'mediafire.com' && host != 'www.mediafire.com') return uri.toString();
+
+    final response = await http.get(
+      uri,
+      headers: const {'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36'},
+    ).timeout(const Duration(seconds: 45));
+    if (response.statusCode != 200) {
+      throw OfflineAssetException('تعذر فتح صفحة MediaFire (HTTP ${response.statusCode}). جرّب رابط البيانات الرسمي.');
+    }
+
+    final bytes = response.bodyBytes;
+    if (bytes.length >= 2 && bytes[0] == 0x50 && bytes[1] == 0x4B) {
+      return response.request?.url.toString() ?? uri.toString();
+    }
+
+    final html = utf8.decode(bytes, allowMalformed: true)
+        .replaceAll('&amp;', '&')
+        .replaceAll('&#x2F;', '/')
+        .replaceAll(r'\/', '/');
+    final patterns = <RegExp>[
+      RegExp('id=["' + "'" + ']downloadButton["' + "'" + r'][^>]*href=["' + "'" + r']([^"' + "'" + r']+)["' + "'" + r']', caseSensitive: false),
+      RegExp(r'href=["' + "'" + r'](https?://download[^"' + "'" + r']*mediafire\.com/[^"' + "'" + r']+)["' + "'" + r']', caseSensitive: false),
+      RegExp(r'data-download-url=["' + "'" + r']([^"' + "'" + r']+)["' + "'" + r']', caseSensitive: false),
+    ];
+    String? candidate;
+    for (final pattern in patterns) {
+      final match = pattern.firstMatch(html);
+      if (match != null) {
+        candidate = match.group(1);
+        if (candidate != null && candidate.startsWith('http')) break;
+      }
+    }
+    if (candidate == null) {
+      throw const OfflineAssetException(
+        'رابط MediaFire المرسل هو صفحة مشاركة، ولم يظهر رابط تنزيل مباشر في الصفحة. استخدم زر «البيانات الكاملة الرسمية» أو ضع رابط التحميل المباشر من MediaFire.',
+      );
+    }
+    candidate = candidate.replaceAll('&amp;', '&').replaceAll(r'\/', '/');
+    final direct = Uri.tryParse(candidate);
+    if (direct == null || direct.scheme != 'https' ||
+        !direct.host.toLowerCase().endsWith('mediafire.com')) {
+      throw const OfflineAssetException('لم أتمكن من التحقق من رابط التنزيل المباشر في MediaFire.');
+    }
+    return direct.toString();
   }
 
   Future<void> downloadAndInstall(
