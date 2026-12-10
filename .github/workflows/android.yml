@@ -103,6 +103,9 @@ jobs:
         run: rm -f mobile/test/widget_test.dart
       - name: Apply Android label and permissions
         run: python3 scripts/configure_android.py
+      - name: Print Android signing fingerprints
+        working-directory: mobile/android
+        run: ./gradlew signingReport
       - name: Install dependencies
         working-directory: mobile
         run: flutter pub get
