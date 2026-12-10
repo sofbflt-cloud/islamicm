@@ -264,3 +264,18 @@ test('Gmail SMTP rejects a malformed app password before opening a connection', 
     context.connect = previousConnect;
   }
 });
+
+
+test('root endpoint is public and gives a helpful API status response', async () => {
+  const response = await request('/');
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.status, 'online');
+  assert.equal(body.health, '/health');
+});
+
+test('favicon request is public and does not require an authenticated session', async () => {
+  const response = await request('/favicon.ico');
+  assert.equal(response.status, 204);
+});
