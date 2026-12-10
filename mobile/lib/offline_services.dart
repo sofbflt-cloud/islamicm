@@ -19,6 +19,56 @@ const shamelaMediaFireShareUrl =
 const shamelaOfficialDatabaseUrl =
     'https://dev.shamela.ws/downloads/shamela-database-1448.zip';
 
+
+Future<void>? _persistentDownloaderStart;
+
+Future<void> ensurePersistentDownloaderStarted() async {
+  final current = _persistentDownloaderStart;
+  if (current != null) {
+    await current;
+    return;
+  }
+  final pending = () async {
+    await FileDownloader().start();
+    await FileDownloader().resumeFromBackground();
+  }();
+  _persistentDownloaderStart = pending;
+  try {
+    await pending;
+  } catch (_) {
+    _persistentDownloaderStart = null;
+    rethrow;
+  }
+}
+
+class OfflineLibraryDownloadState {
+  const OfflineLibraryDownloadState({
+    this.status,
+    this.progress = 0,
+    this.extractProgress = 0,
+    this.installed = false,
+    this.installing = false,
+    this.error,
+  });
+
+  final TaskStatus? status;
+  final double progress;
+  final double extractProgress;
+  final bool installed;
+  final bool installing;
+  final String? error;
+
+  bool get isActive =>
+      status == TaskStatus.enqueued ||
+      status == TaskStatus.running ||
+      status == TaskStatus.waitingToRetry ||
+      status == TaskStatus.paused;
+
+  bool get isPaused => status == TaskStatus.paused;
+  bool get isWaitingToRetry => status == TaskStatus.waitingToRetry;
+  bool get isBusy => isActive || installing;
+}
+
 class OfflineAssetException implements Exception {
   const OfflineAssetException(this.message);
   final String message;
@@ -98,6 +148,15 @@ class LocalShamelaLibrary {
   static const _maxDatabaseFiles = 12000;
   static const _maxTableSpecs = 12000;
   static const _maxSearchSpecs = 120;
+  static const _libraryTaskId = 'muslim-shamela-library-v2';
+  static const _libraryArchiveName = 'shamela-database.zip';
+
+  Future<void>? _backgroundInitialization;
+  StreamSubscription<TaskUpdate>? _downloadUpdates;
+  bool _installing = false;
+
+  final ValueNotifier<OfflineLibraryDownloadState> downloadState =
+      ValueNotifier(const OfflineLibraryDownloadState());
 
   Future<Directory> _supportDirectory() async {
     final support = await getApplicationSupportDirectory();
@@ -199,6 +258,137 @@ class LocalShamelaLibrary {
     return direct.toString();
   }
 
+  Future<void> initializeBackgroundDownloads() async {
+    final current = _backgroundInitialization;
+    if (current != null) {
+      await current;
+      return;
+    }
+    final pending = _initializeBackgroundDownloads();
+    _backgroundInitialization = pending;
+    try {
+      await pending;
+    } catch (_) {
+      _backgroundInitialization = null;
+      rethrow;
+    }
+  }
+
+  Future<void> _initializeBackgroundDownloads() async {
+    WidgetsBinding.instance.addObserver(this);
+    _downloadUpdates ??= FileDownloader().updates.listen(
+      _handleLibraryDownloadUpdate,
+      onError: (Object error, StackTrace stackTrace) {
+        downloadState.value = OfflineLibraryDownloadState(
+          installed: false,
+          error: 'تعذر متابعة حالة تنزيل المكتبة. افتح الصفحة لتحديث الحالة.',
+        );
+      },
+    );
+    await ensurePersistentDownloaderStarted();
+    await refreshDownloadState();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(FileDownloader().resumeFromBackground());
+      unawaited(refreshDownloadState());
+    }
+  }
+
+  void _handleLibraryDownloadUpdate(TaskUpdate update) {
+    if (update.task.taskId != _libraryTaskId) return;
+    if (update is TaskProgressUpdate) {
+      downloadState.value = OfflineLibraryDownloadState(
+        status: TaskStatus.running,
+        progress: update.progress.clamp(0.0, 1.0).toDouble(),
+      );
+      return;
+    }
+    if (update is TaskStatusUpdate) {
+      if (update.status == TaskStatus.complete) {
+        downloadState.value = OfflineLibraryDownloadState(
+          status: TaskStatus.complete,
+          progress: 1,
+          installing: true,
+        );
+        unawaited(_installDownloadedArchive());
+        return;
+      }
+      downloadState.value = OfflineLibraryDownloadState(
+        status: update.status,
+        progress: downloadState.value.progress,
+        error: _libraryStatusError(
+          update.status,
+          responseStatusCode: update.responseStatusCode,
+        ) ?? (update.status == TaskStatus.failed ? update.exception?.toString() : null),
+      );
+    }
+  }
+
+  String? _libraryStatusError(TaskStatus status, {int? responseStatusCode}) {
+    if (responseStatusCode == 404 || status == TaskStatus.notFound) {
+      return 'لم يُعثر على ملف المكتبة في مصدر التنزيل. تحقق من المصدر ثم أعد المحاولة.';
+    }
+    if (status == TaskStatus.failed) {
+      return 'تعذر تنزيل المكتبة. تحقق من الاتصال والمساحة المتاحة ثم أعد المحاولة.';
+    }
+    if (status == TaskStatus.canceled) {
+      return 'تم إلغاء تنزيل المكتبة.';
+    }
+    return null;
+  }
+
+  Future<Directory> _libraryDownloadDirectory() async {
+    final support = await _supportDirectory();
+    final directory = Directory(p.join(support.path, 'muslim', 'downloads'));
+    await directory.create(recursive: true);
+    return directory;
+  }
+
+  Future<File> get _libraryArchiveFile async =>
+      File(p.join((await _libraryDownloadDirectory()).path, _libraryArchiveName));
+
+  Future<void> refreshDownloadState() async {
+    final installed = await isInstalled;
+    if (installed && !_installing) {
+      final record = await FileDownloader().database.recordForId(_libraryTaskId);
+      downloadState.value = OfflineLibraryDownloadState(
+        status: record?.status == TaskStatus.complete ? TaskStatus.complete : null,
+        progress: record?.progress ?? 0,
+        installed: true,
+      );
+      return;
+    }
+
+    final record = await FileDownloader().database.recordForId(_libraryTaskId);
+    if (record == null) {
+      downloadState.value = OfflineLibraryDownloadState(installed: installed);
+      return;
+    }
+
+    if (record.status == TaskStatus.complete) {
+      downloadState.value = OfflineLibraryDownloadState(
+        status: TaskStatus.complete,
+        progress: 1,
+        installed: installed,
+        installing: !installed,
+      );
+      if (!installed) unawaited(_installDownloadedArchive());
+      return;
+    }
+
+    downloadState.value = OfflineLibraryDownloadState(
+      status: record.status,
+      progress: record.progress.clamp(0.0, 1.0).toDouble(),
+      installed: installed,
+      error: _libraryStatusError(record.status),
+    );
+  }
+
+  /// Enqueues a durable Android download and returns immediately. Leaving
+  /// this page does not cancel the native download task.
   Future<void> downloadAndInstall(
     String url, {
     void Function(double progress)? onDownloadProgress,
@@ -207,135 +397,214 @@ class LocalShamelaLibrary {
     final inputUrl = url.trim();
     if (!isValidDownloadUrl(inputUrl)) {
       throw const OfflineAssetException(
-        'أدخل رابط HTTPS مباشراً لملف ZIP. لا تستخدم رابط صفحة المشاركة أو رابطاً غير مشفر.',
+        'رابط تنزيل المكتبة غير صالح. استخدم رابط HTTPS معتمداً لملف ZIP.',
       );
+    }
+    await initializeBackgroundDownloads();
+
+    final downloader = FileDownloader();
+    final existing = await downloader.database.recordForId(_libraryTaskId);
+    if (existing != null && (
+      existing.status == TaskStatus.enqueued ||
+      existing.status == TaskStatus.running ||
+      existing.status == TaskStatus.waitingToRetry ||
+      existing.status == TaskStatus.paused
+    )) {
+      await refreshDownloadState();
+      if (existing.status == TaskStatus.paused) {
+        final task = await downloader.taskForId(_libraryTaskId);
+        if (task is DownloadTask) await downloader.resume(task);
+      }
+      return;
+    }
+    if (existing?.status == TaskStatus.complete) {
+      await refreshDownloadState();
+      if (_installing || await isInstalled) return;
+      final archive = await _libraryArchiveFile;
+      if (await archive.exists() && await archive.length() > 100) {
+        await _installDownloadedArchive();
+        if (await isInstalled) return;
+      }
+    }
+    if (existing != null) {
+      await downloader.database.deleteRecordWithId(_libraryTaskId);
     }
 
     final cleanUrl = await _resolveArchiveUrl(inputUrl);
-    final support = await _supportDirectory();
-    final downloadDirectory = Directory(p.join(support.path, 'muslim', 'downloads'));
-    await downloadDirectory.create(recursive: true);
+    final directory = await _libraryDownloadDirectory();
+    final archive = File(p.join(directory.path, _libraryArchiveName));
+    if (await archive.exists()) await archive.delete();
 
     final task = DownloadTask(
+      taskId: _libraryTaskId,
       url: cleanUrl,
-      headers: const {'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36'},
-      filename: 'shamela-database.zip',
+      headers: const {
+        'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36',
+        'Accept': 'application/zip,application/octet-stream,*/*',
+      },
+      filename: _libraryArchiveName,
       baseDirectory: BaseDirectory.applicationSupport,
-      directory: 'muslim/downloads',
+      directory: 'muslim/muslim/downloads',
       updates: Updates.statusAndProgress,
       allowPause: true,
-      retries: 5,
+      retries: 8,
       displayName: 'تنزيل بيانات المكتبة الشاملة',
-      metaData: 'shamela-library',
+      metaData: 'shamela-library-v2',
     );
 
-    final result = await FileDownloader().download(
-      task,
-      onProgress: (progress) => onDownloadProgress?.call(progress),
-    );
-    if (result.status != TaskStatus.complete) {
-      throw OfflineAssetException(
-        'لم يكتمل تنزيل المكتبة (' + result.status.name + '). تحقق من الاتصال والمساحة المتاحة ثم أعد المحاولة.',
-      );
-    }
-
-    final archiveFile =
-        File(p.join(downloadDirectory.path, 'shamela-database.zip'));
-    if (!await archiveFile.exists() || await archiveFile.length() < 100) {
+    final queued = await downloader.enqueue(task);
+    if (!queued) {
+      final latest = await downloader.database.recordForId(_libraryTaskId);
+      if (latest != null && (
+        latest.status == TaskStatus.enqueued ||
+        latest.status == TaskStatus.running ||
+        latest.status == TaskStatus.waitingToRetry ||
+        latest.status == TaskStatus.paused
+      )) {
+        await refreshDownloadState();
+        return;
+      }
       throw const OfflineAssetException(
-        'ملف التنزيل غير مكتمل أو ليس ملف ZIP صالحاً.',
+        'لم يبدأ تنزيل المكتبة في الخلفية. تحقق من الاتصال ثم أعد المحاولة.',
       );
     }
-    RandomAccessFile? zipHandle;
+
+    downloadState.value = const OfflineLibraryDownloadState(
+      status: TaskStatus.enqueued,
+      progress: 0,
+    );
+  }
+
+  Future<void> _installDownloadedArchive() async {
+    if (_installing) return;
+    _installing = true;
+    final previous = downloadState.value;
+    downloadState.value = OfflineLibraryDownloadState(
+      status: TaskStatus.complete,
+      progress: 1,
+      extractProgress: 0,
+      installed: false,
+      installing: true,
+    );
+
+    Directory? staging;
     try {
-      zipHandle = await archiveFile.open();
-      final signature = await zipHandle.read(4);
-      if (signature.length < 2 || signature[0] != 0x50 || signature[1] != 0x4B) {
+      final archiveFile = await _libraryArchiveFile;
+      if (!await archiveFile.exists() || await archiveFile.length() < 100) {
         throw const OfflineAssetException(
-          'الخادم أعاد صفحة ويب بدلاً من ملف ZIP. أعد إدخال رابط تنزيل مباشر أو استخدم رابط البيانات الرسمية.',
+          'اكتمل التنزيل لكن ملف المكتبة غير مكتمل أو غير موجود.',
         );
       }
-    } finally {
-      await zipHandle?.close();
-    }
 
-    final staging = Directory(p.join(support.path, 'shamela-staging'));
-    if (await staging.exists()) await staging.delete(recursive: true);
-    await staging.create(recursive: true);
+      RandomAccessFile? zipHandle;
+      try {
+        zipHandle = await archiveFile.open();
+        final signature = await zipHandle.read(4);
+        if (signature.length < 2 || signature[0] != 0x50 || signature[1] != 0x4B) {
+          throw const OfflineAssetException(
+            'مصدر المكتبة أعاد محتوى ليس ZIP صالحاً. لم يتم استبدال المكتبة الحالية.',
+          );
+        }
+      } finally {
+        await zipHandle?.close();
+      }
 
-    try {
+      final support = await _supportDirectory();
+      staging = Directory(p.join(support.path, 'shamela-staging'));
+      if (await staging.exists()) await staging.delete(recursive: true);
+      await staging.create(recursive: true);
+
       await ZipFile.extractToDirectory(
         zipFile: archiveFile,
         destinationDir: staging,
         onExtracting: (entry, progress) {
-          onExtractProgress?.call(progress);
+          downloadState.value = OfflineLibraryDownloadState(
+            status: TaskStatus.complete,
+            progress: 1,
+            extractProgress: progress.clamp(0.0, 1.0).toDouble(),
+            installed: false,
+            installing: true,
+          );
           final normalized = entry.name.toLowerCase();
           final parts = normalized.split('/');
           final isDatabasePath = parts.contains('database');
           final isDatabaseFile = !entry.isDirectory &&
               (normalized.endsWith('.db') || normalized.endsWith('.sqlite') ||
-               normalized.endsWith('.sqlite3') || normalized.endsWith('.s3db'));
+                  normalized.endsWith('.sqlite3') || normalized.endsWith('.s3db'));
           final isLuceneStore = normalized.contains('/store/') || normalized.startsWith('store/');
           return (isDatabasePath || isDatabaseFile || isLuceneStore)
               ? ZipFileOperation.includeItem
               : ZipFileOperation.skipItem;
         },
       );
-    } catch (error) {
-      if (await staging.exists()) await staging.delete(recursive: true);
-      throw OfflineAssetException(
-        'تم تنزيل الملف، لكن تعذر فك ضغطه. تحقق من أن الرابط يشير إلى ZIP سليم. التفاصيل: ' + error.toString(),
-      );
-    }
 
-    final stagedSpecs = await _scanSqliteFiles(staging);
-    final stagedNarratorCount = await _buildShamelaNarratorIndex(staging);
-    if (stagedSpecs.isEmpty && stagedNarratorCount == 0) {
-      if (await staging.exists()) await staging.delete(recursive: true);
-      throw const OfflineAssetException(
-        'فك الضغط اكتمل، لكن لم أجد قواعد بيانات الشاملة المعروفة. لم أستبدل النسخة الحالية. استخدم مجلد البيانات الكامل من موقع الشاملة أو ملف ZIP يحتوي على مجلد database.',
-      );
-    }
-
-    final installed = await _libraryDirectory;
-    final backup = Directory(p.join(support.path, 'shamela-backup'));
-    if (await backup.exists()) await backup.delete(recursive: true);
-    if (await installed.exists()) await installed.rename(backup.path);
-
-    try {
-      await staging.rename(installed.path);
-    } catch (_) {
-      if (await backup.exists() && !await installed.exists()) {
-        await backup.rename(installed.path);
+      final stagedSpecs = await _scanSqliteFiles(staging);
+      final stagedNarratorCount = await _buildShamelaNarratorIndex(staging);
+      if (stagedSpecs.isEmpty && stagedNarratorCount == 0) {
+        throw const OfflineAssetException(
+          'فك الضغط اكتمل، لكن لم يتم العثور على قواعد بيانات الشاملة المعروفة. لم نستبدل المكتبة الحالية.',
+        );
       }
-      rethrow;
+
+      final installed = await _libraryDirectory;
+      final backup = Directory(p.join(support.path, 'shamela-backup'));
+      if (await backup.exists()) await backup.delete(recursive: true);
+      if (await installed.exists()) await installed.rename(backup.path);
+
+      try {
+        await staging.rename(installed.path);
+      } catch (_) {
+        if (await backup.exists() && !await installed.exists()) {
+          await backup.rename(installed.path);
+        }
+        rethrow;
+      }
+
+      final newSpecs = stagedSpecs
+          .map((item) => _SqliteTableSpec(
+                databasePath: item.databasePath.replaceFirst(staging!.path, installed.path),
+                databaseName: item.databaseName,
+                table: item.table,
+                textColumns: item.textColumns,
+                titleColumn: item.titleColumn,
+                pageColumn: item.pageColumn,
+              ))
+          .toList(growable: false);
+
+      final index = File(p.join(installed.path, '.muslim-library-index.json'));
+      await index.writeAsString(
+        jsonEncode({
+          'schemaVersion': 1,
+          'createdAt': DateTime.now().toUtc().toIso8601String(),
+          'tables': newSpecs.map((item) => item.toJson()).toList(),
+          'narratorEntries': stagedNarratorCount,
+        }),
+        flush: true,
+      );
+
+      if (await backup.exists()) await backup.delete(recursive: true);
+      if (await archiveFile.exists()) await archiveFile.delete();
+      await FileDownloader().database.deleteRecordWithId(_libraryTaskId);
+      downloadState.value = const OfflineLibraryDownloadState(
+        status: TaskStatus.complete,
+        progress: 1,
+        extractProgress: 1,
+        installed: true,
+      );
+    } catch (error) {
+      if (staging != null && await staging.exists()) {
+        try { await staging.delete(recursive: true); } catch (_) {}
+      }
+      downloadState.value = OfflineLibraryDownloadState(
+        status: TaskStatus.complete,
+        progress: previous.progress > 0 ? previous.progress : 1,
+        extractProgress: previous.extractProgress,
+        installed: false,
+        error: error.toString(),
+      );
+    } finally {
+      _installing = false;
     }
-
-    final newSpecs = stagedSpecs
-        .map((item) => _SqliteTableSpec(
-              databasePath:
-                  item.databasePath.replaceFirst(staging.path, installed.path),
-              databaseName: item.databaseName,
-              table: item.table,
-              textColumns: item.textColumns,
-              titleColumn: item.titleColumn,
-              pageColumn: item.pageColumn,
-            ))
-        .toList(growable: false);
-
-    final index = File(p.join(installed.path, '.muslim-library-index.json'));
-    await index.writeAsString(
-      jsonEncode({
-        'schemaVersion': 1,
-        'createdAt': DateTime.now().toUtc().toIso8601String(),
-        'tables': newSpecs.map((item) => item.toJson()).toList(),
-        'narratorEntries': stagedNarratorCount,
-      }),
-      flush: true,
-    );
-
-    if (await backup.exists()) await backup.delete(recursive: true);
-    if (await archiveFile.exists()) await archiveFile.delete();
   }
 
   Future<int> _buildShamelaNarratorIndex(Directory root) async {
@@ -917,8 +1186,7 @@ class OfflineModelService with WidgetsBindingObserver {
         );
       },
     );
-    await FileDownloader().start();
-    await FileDownloader().resumeFromBackground();
+    await ensurePersistentDownloaderStarted();
     await refreshDownloadState();
   }
 
