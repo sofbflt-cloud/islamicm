@@ -692,3 +692,38 @@ test('community post creation validates authenticated author and returns 201', a
   assert.deepEqual(saved.tags, ['القرآن', 'الأخلاق']);
 });
 
+test('community comment creation returns HTTP 201 for an authenticated author', async () => {
+  let saved;
+  const community = {
+    createCommunityComment: (input) => {
+      saved = input;
+      return { id: 'comment-1', ...input };
+    }
+  };
+  const env = {
+    JWT_SECRET: 'test-secret',
+    AUTH: {
+      getByName: () => ({
+        authenticate: async () => ({ id: 'user-1', username: 'tester' })
+      })
+    },
+    USER_DATA: {
+      getByName: (name) => name === 'community-global-v1' ? community : {}
+    }
+  };
+  const response = await request('/api/community/posts/123e4567-e89b-12d3-a456-426614174000/comments', {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer valid-test-session',
+      'content-type': 'application/json'
+    },
+    body: JSON.stringify({ content: 'جزاك الله خيراً' })
+  }, env);
+  assert.equal(response.status, 201);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(saved.postId, '123e4567-e89b-12d3-a456-426614174000');
+  assert.equal(saved.authorId, 'user-1');
+  assert.equal(saved.content, 'جزاك الله خيراً');
+});
+
