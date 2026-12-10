@@ -335,9 +335,19 @@ class _ChatPageState extends State<ChatPage> {
 
   void _toast(String value) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(value)));
 
-  void _openSettings() {
+  Future<void> _openSettings() async {
     Navigator.pop(context);
-    Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsPage(api: widget.api, onLogout: widget.onLogout, onThemeChanged: widget.onThemeChanged)));
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SettingsPage(
+          api: widget.api,
+          onLogout: widget.onLogout,
+          onThemeChanged: widget.onThemeChanged,
+        ),
+      ),
+    );
+    if (mounted) await _loadAccount();
   }
 
   void _openOfflineAssets() {
