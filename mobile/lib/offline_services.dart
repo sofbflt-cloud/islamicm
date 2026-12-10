@@ -711,7 +711,7 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
       installed = installedDirectory;
       final stagedSpecsForInstall = stagedSpecs
           .map((item) => _SqliteTableSpec(
-                databasePath: item.databasePath.replaceFirst(staging!.path, installedDirectory.path),
+                databasePath: item.databasePath.replaceFirst(staging.path, installedDirectory.path),
                 databaseName: item.databaseName,
                 table: item.table,
                 textColumns: item.textColumns,
@@ -733,23 +733,23 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
       );
 
       backup = Directory(p.join(support.path, 'shamela-backup'));
-      if (await backup!.exists()) await backup!.delete(recursive: true);
+      if (await backup.exists()) await backup.delete(recursive: true);
       final hadInstalledLibrary = await installedDirectory.exists();
-      if (hadInstalledLibrary) await installedDirectory.rename(backup!.path);
+      if (hadInstalledLibrary) await installedDirectory.rename(backup.path);
 
       try {
         await staging.rename(installedDirectory.path);
         replacedInstalled = true;
       } catch (_) {
-        if (hadInstalledLibrary && await backup!.exists() && !await installedDirectory.exists()) {
-          await backup!.rename(installedDirectory.path);
+        if (hadInstalledLibrary && await backup.exists() && !await installedDirectory.exists()) {
+          await backup.rename(installedDirectory.path);
         }
         rethrow;
       }
 
       final newSpecs = stagedSpecs
         .map((item) => _SqliteTableSpec(
-                databasePath: item.databasePath.replaceFirst(staging!.path, installedDirectory.path),
+                databasePath: item.databasePath.replaceFirst(staging.path, installedDirectory.path),
                 databaseName: item.databaseName,
                 table: item.table,
                 textColumns: item.textColumns,
@@ -769,7 +769,7 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
         flush: true,
       );
 
-      if (await backup!.exists()) await backup!.delete(recursive: true);
+      if (await backup.exists()) await backup.delete(recursive: true);
       if (await archiveFile.exists()) await archiveFile.delete();
       await FileDownloader().database.deleteRecordWithId(_libraryTaskId);
       downloadState.value = const OfflineLibraryDownloadState(
@@ -782,11 +782,11 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
       if (staging != null && await staging.exists()) {
         try { await staging.delete(recursive: true); } catch (_) {}
       }
-      if (replacedInstalled && installed != null && await installed!.exists()) {
+      if (replacedInstalled && installed != null && await installed.exists()) {
         try {
-          await installed!.delete(recursive: true);
-          if (backup != null && await backup!.exists()) {
-            await backup!.rename(installed!.path);
+          await installed.delete(recursive: true);
+          if (backup != null && await backup.exists()) {
+            await backup.rename(installed.path);
           }
         } catch (_) {
           // Keep the original error visible; the next refresh will expose
