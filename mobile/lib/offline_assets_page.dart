@@ -199,18 +199,17 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
       _error = null;
       _message = 'جارٍ تجهيز النموذج في ذاكرة الهاتف…';
     });
-    StreamSubscription<double>? subscription;
     try {
-      subscription = OfflineModelService.instance.loadProgress.listen((value) {
-        if (mounted) setState(() => _loadProgress = value);
-      });
-      await OfflineModelService.instance.load();
+      await OfflineModelService.instance.load(
+        onProgress: (value) {
+          if (mounted) setState(() => _loadProgress = value.clamp(0.0, 1.0));
+        },
+      );
       await _refresh();
       if (mounted) setState(() => _message = 'النموذج المحلي جاهز. يمكنك اختيار وضع «دون اتصال» في شاشة المحادثة.');
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     } finally {
-      await subscription?.cancel();
       if (mounted) setState(() => _modelBusy = false);
     }
   }
