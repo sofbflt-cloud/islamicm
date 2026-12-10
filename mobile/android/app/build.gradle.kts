@@ -12,7 +12,7 @@ val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank() &&
     !releaseStorePassword.isNullOrBlank() &&
     !releaseKeyAlias.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrBlank() &&
-    java.io.File(releaseKeystorePath).isFile
+    file(releaseKeystorePath ?: "").isFile
 
 android {
     namespace = "com.mouhamed.muslim_ai"
