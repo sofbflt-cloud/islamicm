@@ -585,3 +585,104 @@ test('profile preferences persist across QafUserData instances and reject invali
   );
   assert.equal(afterRestart.getPreferences().profile_display_name, 'محمد اختبار');
 });
+
+test('community Durable Object exposes the complete MVP operation surface', () => {
+  const methods = [
+    'createCommunityPost', 'listCommunityPosts', 'toggleCommunityLike',
+    'listCommunityComments', 'createCommunityComment', 'toggleCommunityFollow',
+    'communityProfileStats', 'saveCommunityPost', 'deleteCommunityPost',
+    'reportCommunityPost', 'deleteCommunityUserData', 'listSavedCommunityPosts'
+  ];
+  for (const method of methods) {
+    assert.equal(typeof context.__userDataClassForTest.prototype[method], 'function', 'QafUserData.' + method + ' must exist');
+  }
+  assert.equal(typeof context.__authClassForTest.prototype.getPublicProfile, 'function');
+});
+
+test('community feed is protected and returns posts for an authenticated viewer', async () => {
+  const responseUnauthorized = await request('/api/community/posts');
+  assert.equal(responseUnauthorized.status, 503); // bindings are intentionally absent
+
+  const calls = [];
+  const community = {
+    listCommunityPosts: (viewerId, options) => {
+      calls.push({ viewerId, options });
+      return [{
+        id: '123e4567-e89b-12d3-a456-426614174000',
+        author_id: 'user-2',
+        author_name: 'Muslim',
+        content: 'فائدة نافعة',
+        visibility: 'public',
+        tags: ['القرآن'],
+        likes_count: 2,
+        comments_count: 1,
+        liked_by_me: false
+      }];
+    }
+  };
+  const env = {
+    JWT_SECRET: 'test-secret',
+    AUTH: {
+      getByName: () => ({
+        authenticate: async (token) => token === 'valid-test-session'
+          ? { id: 'user-1', username: 'tester' }
+          : null
+      })
+    },
+    USER_DATA: {
+      getByName: (name) => name === 'community-global-v1' ? community : {}
+    }
+  };
+  const response = await request('/api/community/posts?tag=القرآن&limit=5', {
+    headers: { authorization: 'Bearer valid-test-session' }
+  }, env);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.posts.length, 1);
+  assert.equal(body.posts[0].content, 'فائدة نافعة');
+  assert.equal(calls[0].viewerId, 'user-1');
+  assert.equal(calls[0].options.tag, 'القرآن');
+  assert.equal(calls[0].options.limit, 5);
+});
+
+test('community post creation validates authenticated author and returns 201', async () => {
+  let saved;
+  const community = {
+    createCommunityPost: (input) => {
+      saved = input;
+      return { id: '123e4567-e89b-12d3-a456-426614174000', ...input };
+    }
+  };
+  const env = {
+    JWT_SECRET: 'test-secret',
+    AUTH: {
+      getByName: () => ({
+        authenticate: async () => ({ id: 'user-1', username: 'tester' })
+      })
+    },
+    USER_DATA: {
+      getByName: (name) => name === 'community-global-v1' ? community : {}
+    }
+  };
+  const response = await request('/api/community/posts', {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer valid-test-session',
+      'content-type': 'application/json'
+    },
+    body: JSON.stringify({
+      content: 'نصيحة نافعة للمجتمع',
+      visibility: 'followers',
+      tags: ['القرآن', 'الأخلاق']
+    })
+  }, env);
+  assert.equal(response.status, 201);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(saved.authorId, 'user-1');
+  assert.equal(saved.authorName, 'tester');
+  assert.equal(saved.visibility, 'followers');
+  assert.deepEqual(saved.tags, ['القرآن', 'الأخلاق']);
+});
+
