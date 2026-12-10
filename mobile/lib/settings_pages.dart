@@ -3,7 +3,6 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'api_client.dart';
 import 'main.dart';
-import 'offline_assets_page.dart';
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key, required this.api, required this.onLogout, required this.onThemeChanged});
@@ -29,7 +28,6 @@ class SettingsPage extends StatelessWidget {
               _group(context, 'التكاملات والذكاء الاصطناعي', [
                 _item(context, Icons.hub_outlined, 'خوادم MCP', 'أضف خوادم MCP موثوقة للقراءة', () => Navigator.push(context, MaterialPageRoute(builder: (_) => McpSettingsPage(api: api)))),
                 _item(context, Icons.key_outlined, 'حالة مفاتيح API', 'إدارة المفاتيح تتم بأمان داخل Cloudflare', () => Navigator.push(context, MaterialPageRoute(builder: (_) => ApiStatusPage(api: api)))),
-                _item(context, Icons.offline_bolt_rounded, 'المكتبة والذكاء المحلي', 'تنزيل الشاملة ونموذج يعمل دون إنترنت', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OfflineAssetsPage()))),
               ]),
               _group(context, 'المعرفة والمصادر', [
                 _item(context, Icons.menu_book_outlined, 'المصادر الإسلامية', 'المواقع والموسوعات المعتمدة للبحث', () => Navigator.push(context, MaterialPageRoute(builder: (_) => SourcesPage(api: api)))),

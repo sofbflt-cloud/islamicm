@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare the generated Android shell for Muslim | M and its local model runtime."""
+"""Harden the generated Flutter Android shell for Muslim | M."""
 from pathlib import Path
 import re
 import xml.etree.ElementTree as ET
@@ -31,6 +31,7 @@ if application is None:
 application.set(ANDROID + "label", "مسلم | م")
 application.set(ANDROID + "usesCleartextTraffic", "false")
 
+# Android 11+ speech engines may be queried by the speech recognition plugin.
 queries = root.find("queries")
 if queries is None:
     queries = ET.SubElement(root, "queries")
@@ -46,103 +47,64 @@ if not query_exists:
 
 tree.write(MANIFEST, encoding="utf-8", xml_declaration=True)
 
+# flutter_secure_storage 11.x requires Android API 24+; share_plus 13.x
+# requires recent Android Gradle/Kotlin tooling. Keep this patch idempotent.
 app_gradle = ANDROID_ROOT / "app/build.gradle.kts"
 if app_gradle.exists():
     source = app_gradle.read_text(encoding="utf-8")
-    source, count = re.subn(
-        r"minSdk\s*=\s*flutter\.minSdkVersion",
-        "minSdk = 26",
-        source,
-        count=1,
-    )
+    source, count = re.subn(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 24", source, count=1)
     if count == 0:
-        source, count = re.subn(r"minSdk\s*=\s*\d+", "minSdk = 26", source, count=1)
-    if count == 0:
-        raise SystemExit("Could not set minSdk to Android API 26 for llama.cpp")
+        source, count = re.subn(r"minSdk\s*=\s*\d+", "minSdk = 24", source, count=1)
+    if count == 0 and "minSdk" not in source:
+        raise SystemExit("Could not locate minSdk in android/app/build.gradle.kts")
     app_gradle.write_text(source, encoding="utf-8")
 else:
     app_gradle = ANDROID_ROOT / "app/build.gradle"
-    if not app_gradle.exists():
+    if app_gradle.exists():
+        source = app_gradle.read_text(encoding="utf-8")
+        source, count = re.subn(r"minSdkVersion\s+flutter\.minSdkVersion", "minSdkVersion 24", source, count=1)
+        if count == 0:
+            source, count = re.subn(r"minSdkVersion\s+\d+", "minSdkVersion 24", source, count=1)
+        if count == 0:
+            raise SystemExit("Could not locate minSdkVersion in android/app/build.gradle")
+        app_gradle.write_text(source, encoding="utf-8")
+    else:
         raise SystemExit("No supported Android app Gradle file was generated")
-    source = app_gradle.read_text(encoding="utf-8")
-    source, count = re.subn(
-        r"minSdkVersion\s+flutter\.minSdkVersion",
-        "minSdkVersion 26",
-        source,
-        count=1,
-    )
-    if count == 0:
-        source, count = re.subn(r"minSdkVersion\s+\d+", "minSdkVersion 26", source, count=1)
-    if count == 0:
-        raise SystemExit("Could not set minSdkVersion to Android API 26")
-    app_gradle.write_text(source, encoding="utf-8")
 
 settings_gradle = ANDROID_ROOT / "settings.gradle.kts"
 if settings_gradle.exists():
     source = settings_gradle.read_text(encoding="utf-8")
     source, agp_count = re.subn(
-        r'(id\("com\.android\.application"\)\s+version\s+")[^"]+(")',
-        r"\g<1>9.1.1\g<2>",
-        source,
-        count=1,
+        r'(id\("com\.android\.application"\)\s+version\s+")([^"]+)(")',
+        r"\g<1>8.12.1\g<3>", source, count=1,
     )
-    if agp_count == 0:
-        raise SystemExit("Could not set Android Gradle Plugin to 9.1.1")
     source, kotlin_count = re.subn(
-        r'(id\("(?:org\.jetbrains\.kotlin\.android|kotlin-android)"\)\s+version\s+")[^"]+(")',
-        r"\g<1>2.4.10\g<2>",
-        source,
-        count=1,
+        r'(id\("org\.jetbrains\.kotlin\.android"\)\s+version\s+")([^"]+)(")',
+        r"\g<1>2.2.0\g<3>", source, count=1,
     )
-    settings_gradle.write_text(source, encoding="utf-8")
-elif (ANDROID_ROOT / "settings.gradle").exists():
-    settings_gradle = ANDROID_ROOT / "settings.gradle"
-    source = settings_gradle.read_text(encoding="utf-8")
-    source, agp_count = re.subn(
-        r'(com\.android\.application[\'"]\)\s+version\s+[\'"])[^\'"]+',
-        r"\g<1>9.1.1",
-        source,
-        count=1,
-    )
-    if agp_count == 0:
-        raise SystemExit("Could not set Android Gradle Plugin to 9.1.1")
-    source, kotlin_count = re.subn(
-        r'(org\.jetbrains\.kotlin\.android[\'"]\)\s+version\s+[\'"])[^\'"]+',
-        r"\g<1>2.4.10",
-        source,
-        count=1,
-    )
+    if agp_count == 0 or kotlin_count == 0:
+        raise SystemExit("Could not update Android Gradle Plugin/Kotlin versions")
     settings_gradle.write_text(source, encoding="utf-8")
 else:
-    raise SystemExit("No supported Android settings Gradle file was generated")
-
-# AGP 9 has built-in Kotlin enabled by default. If the generated project still
-# applies KGP explicitly, turn off built-in Kotlin and keep a supported KGP.
-if kotlin_count:
-    properties = ANDROID_ROOT / "gradle.properties"
-    current = properties.read_text(encoding="utf-8") if properties.exists() else ""
-    if "android.builtInKotlin=" not in current:
-        current += "\nandroid.builtInKotlin=false\n"
-    else:
-        current = re.sub(
-            r"android\.builtInKotlin\s*=\s*true",
-            "android.builtInKotlin=false",
-            current,
-        )
-    properties.write_text(current, encoding="utf-8")
+    settings_gradle = ANDROID_ROOT / "settings.gradle"
+    if not settings_gradle.exists():
+        raise SystemExit("No supported Android settings Gradle file was generated")
+    source = settings_gradle.read_text(encoding="utf-8")
+    source, agp_count = re.subn(r"(com\.android\.application['\"]\) version ['\"])[^'\"]+", r"\g<1>8.12.1", source, count=1)
+    source, kotlin_count = re.subn(r"(org\.jetbrains\.kotlin\.android['\"]\) version ['\"])[^'\"]+", r"\g<1>2.2.0", source, count=1)
+    if agp_count == 0 or kotlin_count == 0:
+        raise SystemExit("Could not update Android Gradle Plugin/Kotlin versions")
+    settings_gradle.write_text(source, encoding="utf-8")
 
 wrapper = ANDROID_ROOT / "gradle/wrapper/gradle-wrapper.properties"
-if not wrapper.exists():
-    raise SystemExit("Gradle wrapper properties were not generated")
-source = wrapper.read_text(encoding="utf-8")
-source, count = re.subn(
-    r"distributionUrl=.*gradle-[0-9.]+-(?:all|bin)\.zip",
-    "distributionUrl=https\\://services.gradle.org/distributions/gradle-9.3.1-all.zip",
-    source,
-    count=1,
-)
-if count == 0:
-    raise SystemExit("Could not set Gradle wrapper to 9.3.1")
-wrapper.write_text(source, encoding="utf-8")
-
-print("Android app label, permissions, API 26, AGP 9.1.1, Gradle 9.3.1 and Kotlin configuration are ready.")
+if wrapper.exists():
+    source = wrapper.read_text(encoding="utf-8")
+    source, count = re.subn(
+        r"distributionUrl=.*gradle-[0-9.]+-(?:all|bin)\.zip",
+        "distributionUrl=https\\://services.gradle.org/distributions/gradle-8.13-all.zip",
+        source,
+        count=1,
+    )
+    if count == 0:
+        raise SystemExit("Could not update Gradle wrapper distribution URL")
+    wrapper.write_text(source, encoding="utf-8")
