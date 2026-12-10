@@ -29,6 +29,7 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
   String? _error;
   int _databaseCount = 0;
   int _tableCount = 0;
+  int _narratorCount = 0;
 
   @override
   void initState() {
@@ -49,6 +50,7 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
     final installed = await library.isInstalled;
     final databases = await library.indexedDatabaseCount;
     final tables = await library.indexedTableCount;
+    final narrators = await library.indexedNarratorCount;
     final downloaded = await model.isDownloaded;
     final loaded = await model.isLoaded;
     if (!mounted) return;
@@ -56,6 +58,7 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
       _libraryInstalled = installed;
       _databaseCount = databases;
       _tableCount = tables;
+      _narratorCount = narrators;
       _modelDownloaded = downloaded;
       _modelLoaded = loaded;
     });
@@ -307,11 +310,33 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
                 keyboardType: TextInputType.url,
                 textDirection: TextDirection.ltr,
                 decoration: const InputDecoration(
-                  labelText: 'رابط ZIP مباشر',
+                  labelText: 'رابط ملف بيانات المكتبة',
                   hintText: 'https://…/shamela-database.zip',
                   prefixIcon: Icon(Icons.link_rounded),
-                  helperText: 'الرابط الافتراضي من موقع الشاملة الرسمي. يمكن استبداله برابط MediaFire مباشر بعد رفع ملف تملك حق إعادة توزيعه.',
+                  helperText: 'التنزيل وفك الضغط يجريان داخل التطبيق، دون فتح متصفح خارجي.',
                 ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => setState(() => _shamelaUrl.text = shamelaOfficialDatabaseUrl),
+                    icon: const Icon(Icons.verified_outlined, size: 17),
+                    label: const Text('البيانات الكاملة الرسمية'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => setState(() => _shamelaUrl.text = shamelaMediaFireShareUrl),
+                    icon: const Icon(Icons.cloud_download_outlined, size: 17),
+                    label: const Text('رابط MediaFire المرفق'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'تنبيه: رابط MediaFire المرسل يشير إلى حزمة برنامج Linux الأساسية؛ تحتوي فهرس الكتب وبيانات الرواة لكنها لا تتضمن وحدها كل نصوص الكتب. رابط البيانات الكاملة الرسمي هو الخيار المناسب لتنزيل محتوى الكتب. يحاول التطبيق حل رابط MediaFire داخلياً ثم يبدأ التنزيل دون مغادرة الشاشة.',
+                style: TextStyle(color: Colors.grey, fontSize: 11, height: 1.55),
               ),
               if (_libraryBusy) ...[
                 const SizedBox(height: 13),
@@ -332,7 +357,12 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
               ),
               if (_libraryInstalled) ...[
                 const SizedBox(height: 8),
-                Text('قواعد SQLite: ' + _databaseCount.toString() + '  •  جداول مفهرسة: ' + _tableCount.toString(), style: const TextStyle(color: Colors.grey, fontWeight: FontWeight.w700)),
+                Text(
+                  'قواعد SQLite: ' + _databaseCount.toString() +
+                  '  •  جداول مفهرسة: ' + _tableCount.toString() +
+                  '  •  سجلات الرواة: ' + _narratorCount.toString(),
+                  style: const TextStyle(color: Colors.grey, fontWeight: FontWeight.w700),
+                ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: _librarySearch,
