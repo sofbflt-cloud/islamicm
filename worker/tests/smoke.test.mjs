@@ -338,7 +338,9 @@ test('Google ID token verification validates the Google signature and audience',
       /GOOGLE_TOKEN_INVALID/
     );
 
-    const tampered = token.slice(0, -1) + (token.endsWith('A') ? 'B' : 'A');
+    const tokenParts = token.split('.');
+    const alteredSignature = (tokenParts[2][0] === 'A' ? 'B' : 'A') + tokenParts[2].slice(1);
+    const tampered = tokenParts[0] + '.' + tokenParts[1] + '.' + alteredSignature;
     await assert.rejects(
       context.verifyGoogleIdToken(tampered, 'muslim-web-client.apps.googleusercontent.com'),
       /GOOGLE_TOKEN_INVALID/
