@@ -199,3 +199,68 @@ test('password hashing uses the Cloudflare Workers supported PBKDF2 iteration li
     context.crypto = previousCrypto;
   }
 });
+
+
+test('Gmail SMTP accepts a grouped Google App Password and normalizes sender whitespace', async () => {
+  const writes = [];
+  const replies = [
+    '220 smtp.gmail.com ESMTP ready\\r\\n',
+    '250-smtp.gmail.com\\r\\n250 AUTH LOGIN\\r\\n',
+    '334 VXNlcm5hbWU6\\r\\n',
+    '334 UGFzc3dvcmQ6\\r\\n',
+    '235 2.7.0 Accepted\\r\\n',
+    '250 2.1.0 OK\\r\\n',
+    '250 2.1.5 OK\\r\\n',
+    '354 Go ahead\\r\\n',
+    '250 2.0.0 Message accepted\\r\\n',
+    '221 2.0.0 Closing connection\\r\\n'
+  ];
+  const chunks = replies.map((value) => new TextEncoder().encode(value));
+  const previousConnect = context.connect;
+  context.connect = () => ({
+    opened: Promise.resolve(),
+    readable: { getReader: () => ({
+      read: async () => chunks.length ? { value: chunks.shift(), done: false } : { value: undefined, done: true },
+      cancel: async () => {}
+    }) },
+    writable: { getWriter: () => ({
+      write: async (value) => writes.push(new TextDecoder().decode(value)),
+      close: async () => {}
+    }) },
+    close: async () => {}
+  });
+  try {
+    await context.sendSmtpEmail(
+      { SMTP_USER: '  tester@gmail.com  ', SMTP_APP_PASSWORD: 'abcd efgh ijkl mnop' },
+      'recipient@example.com',
+      'رمز تفعيل الحساب',
+      'رمزك: 123456',
+      '<p>123456</p>'
+    );
+    assert.equal(writes[2], Buffer.from('tester@gmail.com').toString('base64') + '\\r\\n');
+    assert.equal(writes[3], Buffer.from('abcdefghijklmnop').toString('base64') + '\\r\\n');
+    assert.match(writes[4], /MAIL FROM:<tester@gmail.com>/);
+    assert.match(writes[7], /From: Muslim <tester@gmail.com>/);
+    assert.match(writes[7], /To: recipient@example.com/);
+  } finally {
+    context.connect = previousConnect;
+  }
+});
+
+test('Gmail SMTP rejects a malformed app password before opening a connection', async () => {
+  let connected = false;
+  const previousConnect = context.connect;
+  context.connect = () => { connected = true; throw new Error('unexpected connection'); };
+  try {
+    await assert.rejects(
+      context.sendSmtpEmail(
+        { SMTP_USER: 'tester@gmail.com', SMTP_APP_PASSWORD: 'abcd efgh' },
+        'recipient@example.com', 'subject', 'text', '<p>text</p>'
+      ),
+      /SMTP_APP_PASSWORD_INVALID/
+    );
+    assert.equal(connected, false);
+  } finally {
+    context.connect = previousConnect;
+  }
+});
