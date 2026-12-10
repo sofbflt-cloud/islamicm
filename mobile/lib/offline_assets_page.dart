@@ -402,7 +402,7 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
         builder: (context, transfer, _) {
           final downloaded = _modelDownloaded || transfer.downloaded;
           final downloading = transfer.isActive;
-          final waitingRetry = transfer.status == TaskStatus.waitingToRetry;
+          final waitingRetry = transfer.isWaitingToRetry;
           final ready = _modelLoaded || downloaded;
           final percent = (transfer.progress * 100).round();
           final statusLabel = _modelLoaded
