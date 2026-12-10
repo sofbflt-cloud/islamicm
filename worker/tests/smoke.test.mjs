@@ -34,6 +34,8 @@ const context = {
   Error,
   btoa,
   atob,
+  setTimeout,
+  clearTimeout,
   fetch: (...args) => globalThis.fetch(...args),
 };
 vm.createContext(context);
@@ -261,7 +263,7 @@ test('Gmail SMTP rejects a malformed app password before opening a connection', 
     );
     assert.equal(connected, false);
   } finally {
-    context.connect = previousConnect;
+    context.__testSocketConnect = previousConnect;
   }
 });
 
