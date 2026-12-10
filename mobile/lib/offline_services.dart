@@ -878,6 +878,8 @@ class OfflineModelService with WidgetsBindingObserver {
       'https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf?download=true';
   static const _downloadTaskId = 'muslim-qwen3-17b-q4km-v2';
 
+  Stream<double> get loadProgress => _controller.loadProgress;
+
   late llama.LlamaController _controller;
   bool _loaded = false;
   Future<void>? _backgroundInitialization;
