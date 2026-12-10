@@ -491,22 +491,29 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
 
   Future<void> refreshDownloadState() async {
     final installed = await isInstalled;
-    if (installed && !_installing) {
-      final record = await FileDownloader().database.recordForId(_libraryTaskId);
+    final actualBytes = await downloadedArchiveSizeBytes;
+    final record = await FileDownloader().database.recordForId(_libraryTaskId);
+    final task = await FileDownloader().taskForId(_libraryTaskId);
+    final expected = task is DownloadTask ? await task.expectedFileSize() : -1;
+    final expectedBytes = expected > 0 ? expected : null;
+
+    if (installed && !_installing && (record == null || record.status == TaskStatus.complete)) {
       downloadState.value = OfflineLibraryDownloadState(
         status: record?.status,
-        progress: record?.progress ?? 0,
+        progress: 1,
+        expectedBytes: expectedBytes,
+        downloadedBytes: actualBytes,
         installed: true,
-        error: record == null || record.status == TaskStatus.complete
-            ? null
-            : _libraryStatusError(record.status),
       );
       return;
     }
 
-    final record = await FileDownloader().database.recordForId(_libraryTaskId);
     if (record == null) {
-      downloadState.value = OfflineLibraryDownloadState(installed: installed);
+      downloadState.value = OfflineLibraryDownloadState(
+        installed: installed,
+        expectedBytes: expectedBytes,
+        downloadedBytes: actualBytes,
+      );
       return;
     }
 
@@ -514,6 +521,8 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
       downloadState.value = OfflineLibraryDownloadState(
         status: TaskStatus.complete,
         progress: 1,
+        expectedBytes: expectedBytes,
+        downloadedBytes: actualBytes,
         installed: installed,
         installing: !installed,
       );
@@ -521,9 +530,14 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
       return;
     }
 
+    final progress = record.progress.clamp(0.0, 1.0).toDouble();
     downloadState.value = OfflineLibraryDownloadState(
       status: record.status,
-      progress: record.progress.clamp(0.0, 1.0).toDouble(),
+      progress: progress,
+      expectedBytes: expectedBytes,
+      downloadedBytes: actualBytes > 0
+          ? actualBytes
+          : (expectedBytes == null ? 0 : (expectedBytes * progress).round()),
       installed: installed,
       error: _libraryStatusError(record.status),
     );
