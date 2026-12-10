@@ -13,6 +13,9 @@ class OfflineAssetsPage extends StatefulWidget {
 
 class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
   final _shamelaUrl = TextEditingController(text: shamelaOfficialDatabaseUrl);
+  final _librarySearch = TextEditingController();
+  List<OfflineLibraryHit> _libraryHits = [];
+  bool _searchBusy = false;
   bool _libraryBusy = false;
   bool _modelBusy = false;
   bool _libraryInstalled = false;
@@ -36,6 +39,7 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
   @override
   void dispose() {
     _shamelaUrl.dispose();
+    _librarySearch.dispose();
     super.dispose();
   }
 
@@ -90,6 +94,34 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
       if (mounted) setState(() => _error = error.toString());
     } finally {
       if (mounted) setState(() => _libraryBusy = false);
+    }
+  }
+
+  Future<void> _searchLibrary() async {
+    final query = _librarySearch.text.trim();
+    if (query.length < 2) {
+      setState(() => _error = 'اكتب كلمتين أو حرفين على الأقل للبحث.');
+      return;
+    }
+    setState(() {
+      _searchBusy = true;
+      _error = null;
+      _libraryHits = [];
+    });
+    try {
+      final hits = await LocalShamelaLibrary.instance.search(query, limit: 10);
+      if (mounted) {
+        setState(() {
+          _libraryHits = hits;
+          _message = hits.isEmpty
+              ? 'لم يُعثر على نتائج مطابقة في الفهرس المحلي.'
+              : 'عدد النتائج المحلية: ' + hits.length.toString();
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _searchBusy = false);
     }
   }
 
@@ -301,6 +333,36 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
               if (_libraryInstalled) ...[
                 const SizedBox(height: 8),
                 Text('قواعد SQLite: ' + _databaseCount.toString() + '  •  جداول مفهرسة: ' + _tableCount.toString(), style: const TextStyle(color: Colors.grey, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _librarySearch,
+                  textInputAction: TextInputAction.search,
+                  onSubmitted: (_) => _searchLibrary(),
+                  decoration: InputDecoration(
+                    hintText: 'ابحث داخل كتب الشاملة المثبّتة',
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    suffixIcon: IconButton(
+                      onPressed: _searchBusy ? null : _searchLibrary,
+                      icon: const Icon(Icons.arrow_forward_rounded),
+                    ),
+                  ),
+                ),
+                if (_searchBusy)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: LinearProgressIndicator(),
+                  ),
+                ..._libraryHits.map((hit) => ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      title: Text(hit.citationLabel, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                      subtitle: Text(hit.databaseName, style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+                          child: SelectableText(hit.text, style: const TextStyle(height: 1.7)),
+                        ),
+                      ],
+                    )),
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(
