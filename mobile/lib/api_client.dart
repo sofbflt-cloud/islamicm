@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 
 class ApiClient {
@@ -160,6 +161,11 @@ class ApiClient {
 
   Future<void> deleteAccount() async {
     await request('/api/auth/account', method: 'DELETE', auth: true);
+    try {
+      await GoogleSignIn.instance.signOut();
+    } catch (_) {
+      // The user may have signed in with the legacy email/password flow.
+    }
     await clearToken();
   }
 
@@ -167,6 +173,11 @@ class ApiClient {
     try {
       await request('/api/auth/logout', method: 'POST', auth: true);
     } finally {
+      try {
+        await GoogleSignIn.instance.signOut();
+      } catch (_) {
+        // Ignore an uninitialized Google session for legacy accounts.
+      }
       await clearToken();
     }
   }
