@@ -104,7 +104,7 @@ async function getGoogleSigningKeys() {
   const data = await response.json();
   if (!Array.isArray(data.keys) || !data.keys.length) throw new Error('GOOGLE_KEYS_UNAVAILABLE');
   const cacheControl = response.headers.get('cache-control') || '';
-  const maxAge = Number(cacheControl.match(/max-age=(\\d+)/i)?.[1] || 3600);
+  const maxAge = Number(cacheControl.match(/max-age=(\d+)/i)?.[1] || 3600);
   GOOGLE_JWKS_CACHE = data.keys;
   GOOGLE_JWKS_CACHE_EXPIRES = Date.now() + Math.max(60, Math.min(maxAge, 21600)) * 1000;
   return GOOGLE_JWKS_CACHE;
