@@ -177,3 +177,25 @@ test('Qaf rate limiting does not retry another API key from the same account', a
     context.fetch = previousFetch;
   }
 });
+
+
+test('password hashing uses the Cloudflare Workers supported PBKDF2 iteration limit', async () => {
+  const previousCrypto = context.crypto;
+  let requestedIterations = 0;
+  context.crypto = {
+    subtle: {
+      importKey: (...args) => webcrypto.subtle.importKey(...args),
+      deriveBits: (algorithm, key, length) => {
+        requestedIterations = algorithm.iterations;
+        return webcrypto.subtle.deriveBits(algorithm, key, length);
+      }
+    }
+  };
+  try {
+    const hash = await context.derivePassword('StrongPass123', '00112233445566778899aabbccddeeff');
+    assert.equal(requestedIterations, 100_000);
+    assert.match(hash, /^[0-9a-f]{64}$/);
+  } finally {
+    context.crypto = previousCrypto;
+  }
+});
