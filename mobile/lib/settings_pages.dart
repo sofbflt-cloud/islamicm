@@ -51,7 +51,7 @@ class SettingsPage extends StatelessWidget {
                 style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52), side: BorderSide(color: Colors.redAccent.withOpacity(.25)), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17))),
               ),
               const SizedBox(height: 20),
-              const Center(child: Text('مسلم | م · إصدار 1.0.0', style: TextStyle(color: appMuted, fontSize: 11))),
+              const Center(child: Text('مسلم | م · إصدار 1.2.0', style: TextStyle(color: appMuted, fontSize: 11))),
             ],
           ),
         ),
