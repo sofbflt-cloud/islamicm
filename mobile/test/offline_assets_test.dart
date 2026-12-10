@@ -59,8 +59,6 @@ void main() {
     expect(OfflineModelService.modelUrl, startsWith('https://'));
     expect(OfflineModelService.modelSizeLabel, isNotEmpty);
   });
-}
-
 
   group('Local model memory preflight', () {
     const safeStats = DeviceRuntimeStats(
@@ -111,3 +109,4 @@ void main() {
     expect(formatStorageBytes(1024 * 1024), '1.00 MB');
     expect(formatStorageBytes(null), 'غير متاح');
   });
+}
