@@ -1659,9 +1659,6 @@ class OfflineModelService with WidgetsBindingObserver {
   }
 
   String? localModelMemoryError(DeviceRuntimeStats? stats) {
-    if (!Platform.isAndroid) {
-      return 'تشغيل النموذج المحلي متاح في نسخة Android فقط.';
-    }
     if (stats == null) {
       return 'تعذر قراءة ذاكرة الجهاز. حدّث التطبيق أو Android ثم أعد المحاولة.';
     }
@@ -1709,6 +1706,9 @@ class OfflineModelService with WidgetsBindingObserver {
   }
 
   Future<void> _loadSafely({void Function(double progress)? onProgress}) async {
+    if (!Platform.isAndroid) {
+      throw const OfflineAssetException('تشغيل النموذج المحلي متاح في نسخة Android فقط.');
+    }
     if (_unloading) {
       throw const OfflineAssetException('النموذج قيد الإيقاف. انتظر لحظة ثم حاول مجدداً.');
     }
