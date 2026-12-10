@@ -51,9 +51,10 @@ function unb64(value) {
 function hex(bytes) { return [...new Uint8Array(bytes)].map((value) => value.toString(16).padStart(2, '0')).join(''); }
 function fromHex(value) { return Uint8Array.from(String(value).match(/.{1,2}/g) || [], (part) => parseInt(part, 16)); }
 async function sha256(value) { return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))); }
+const PASSWORD_PBKDF2_ITERATIONS = 100_000; // Cloudflare Workers WebCrypto rejects values above 100,000.
 async function derivePassword(password, saltHex) {
   const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: fromHex(saltHex), iterations: 310000, hash: 'SHA-256' }, material, 256);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: fromHex(saltHex), iterations: PASSWORD_PBKDF2_ITERATIONS, hash: 'SHA-256' }, material, 256);
   return hex(bits);
 }
 async function signToken(payload, secret) {
