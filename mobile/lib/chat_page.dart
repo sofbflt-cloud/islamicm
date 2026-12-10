@@ -84,7 +84,10 @@ class _ChatPageState extends State<ChatPage> {
         _profilePreferences = preferences is Map
             ? Map<String, dynamic>.from(preferences)
             : null;
-        if (preferences is Map && preferences['language'] is String) _language = preferences['language'] as String;
+        if (preferences is Map && preferences['language'] is String) {
+          _language = preferences['language'] as String;
+          appLocale.value = Locale(_language);
+        }
       });
       if (preferences is Map && preferences['theme'] is String) widget.onThemeChanged(preferences['theme'] as String);
     } catch (_) {}
@@ -394,7 +397,7 @@ class _ChatPageState extends State<ChatPage> {
 
   @override
   Widget build(BuildContext context) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: Directionality.of(context),
         child: Scaffold(
           appBar: AppBar(
             leading: Builder(builder: (context) => IconButton(onPressed: () => Scaffold.of(context).openDrawer(), icon: const Icon(Icons.menu_rounded))),
