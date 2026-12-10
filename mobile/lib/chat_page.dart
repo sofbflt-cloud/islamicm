@@ -14,6 +14,7 @@ import 'api_client.dart';
 import 'invite_page.dart';
 import 'offline_assets_page.dart';
 import 'offline_services.dart';
+import 'profile_page.dart';
 import 'main.dart';
 import 'settings_pages.dart';
 
@@ -51,6 +52,7 @@ class _ChatPageState extends State<ChatPage> {
   bool _speechAvailable = false;
   bool _ttsReady = false;
   Map<String, dynamic>? _user;
+  Map<String, dynamic>? _profilePreferences;
   List<Map<String, dynamic>> _conversations = [];
   String _language = 'ar';
 
@@ -79,6 +81,9 @@ class _ChatPageState extends State<ChatPage> {
       if (!mounted) return;
       setState(() {
         _user = user is Map<String, dynamic> ? user : null;
+        _profilePreferences = preferences is Map
+            ? Map<String, dynamic>.from(preferences)
+            : null;
         if (preferences is Map && preferences['language'] is String) _language = preferences['language'] as String;
       });
       if (preferences is Map && preferences['theme'] is String) widget.onThemeChanged(preferences['theme'] as String);
@@ -350,6 +355,27 @@ class _ChatPageState extends State<ChatPage> {
     Navigator.push(context, MaterialPageRoute(builder: (_) => InvitePage(api: widget.api)));
   }
 
+  Future<void> _confirmLogout() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('تسجيل الخروج؟'),
+        content: const Text('سيتم إنهاء جلسة الدخول على هذا الجهاز.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('تسجيل الخروج')),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+    try {
+      await widget.api.logout();
+      widget.onLogout();
+    } catch (error) {
+      _toast(error.toString());
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Directionality(
         textDirection: TextDirection.rtl,
@@ -358,16 +384,51 @@ class _ChatPageState extends State<ChatPage> {
             leading: Builder(builder: (context) => IconButton(onPressed: () => Scaffold.of(context).openDrawer(), icon: const Icon(Icons.menu_rounded))),
             title: Row(mainAxisSize: MainAxisSize.min, children: [const MuslimMark(size: 30), const SizedBox(width: 9), const Text('مسلم')]),
             actions: [
-              IconButton(onPressed: _openProfile, icon: const Icon(Icons.account_circle_outlined), tooltip: 'الملف الشخصي'),
+              IconButton(
+                onPressed: _openProfile,
+                tooltip: 'الملف الشخصي',
+                icon: ProfileAvatar(
+                  encodedImage: _profilePreferences?['profile_avatar_data']?.toString(),
+                  radius: 16,
+                ),
+              ),
               IconButton(onPressed: _newChat, icon: const Icon(Icons.add_circle_outline_rounded), tooltip: 'محادثة جديدة'),
             ],
           ),
           drawer: _buildDrawer(),
-          body: Column(children: [
-            Expanded(child: _messages.isEmpty ? _buildWelcome() : _buildMessages()),
-            _buildComposer(),
-            SafeArea(top: false, child: Padding(padding: const EdgeInsets.only(bottom: 5, top: 3), child: Text('قد تحتوي الإجابات المولدة آلياً على أخطاء؛ راجع المصادر.', style: TextStyle(color: appMuted.withOpacity(.75), fontSize: 10, fontWeight: FontWeight.w500)))),
-          ]),
+          body: SafeArea(
+            top: false,
+            child: Column(
+              children: [
+                Expanded(
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 860),
+                      child: _messages.isEmpty ? _buildWelcome() : _buildMessages(),
+                    ),
+                  ),
+                ),
+                Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 860),
+                    child: _buildComposer(),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 2, 12, 5),
+                  child: Text(
+                    'قد تحتوي الإجابات المولدة آلياً على أخطاء؛ راجع المصادر.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: appMuted.withOpacity(.8),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       );
 
@@ -483,7 +544,7 @@ class _ChatPageState extends State<ChatPage> {
                     else if (isUser)
                       Text(
                         item.content,
-                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500, height: 1.65),
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, height: 1.7),
                       )
                     else
                       MarkdownBody(
@@ -499,7 +560,7 @@ class _ChatPageState extends State<ChatPage> {
                           h3: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Colors.white),
                           listBullet: const TextStyle(fontWeight: FontWeight.w700, color: Colors.white),
                           code: const TextStyle(color: Colors.white, backgroundColor: appPanel2),
-                          blockquote: const TextStyle(color: appMuted, fontSize: 14, height: 1.65),
+                          blockquote: const TextStyle(color: appMuted, fontSize: 15, height: 1.7),
                         ),
                       ),
                     if (item.attachmentName != null)
@@ -670,7 +731,7 @@ class _ChatPageState extends State<ChatPage> {
                       maxLines: 6,
                       textInputAction: TextInputAction.newline,
                       onChanged: (_) => setState(() {}),
-                      style: const TextStyle(fontSize: 15, height: 1.45, fontWeight: FontWeight.w400),
+                      style: const TextStyle(fontSize: 16, height: 1.55, fontWeight: FontWeight.w500),
                       decoration: const InputDecoration(
                         hintText: 'اسأل مسلم…',
                         filled: false,
@@ -720,7 +781,38 @@ class _ChatPageState extends State<ChatPage> {
 
   Widget _buildDrawer() => Drawer(
         child: SafeArea(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Padding(padding: const EdgeInsets.fromLTRB(20, 18, 20, 18), child: Row(children: [const MuslimMark(size: 48), const SizedBox(width: 12), const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('مسلم | م', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900)), Text('رفيقك في المعرفة الإسلامية', style: TextStyle(color: appMuted, fontSize: 12))]))])),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
+            child: Row(
+              children: [
+                ProfileAvatar(
+                  encodedImage: _profilePreferences?['profile_avatar_data']?.toString(),
+                  radius: 26,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        (_profilePreferences?['profile_display_name']?.toString().trim().isNotEmpty ?? false)
+                            ? _profilePreferences!['profile_display_name'].toString()
+                            : (_user?['username']?.toString() ?? 'مسلم | م'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 3),
+                      const Text(
+                        'رفيقك في المعرفة الإسلامية',
+                        style: TextStyle(color: appMuted, fontSize: 13, fontWeight: FontWeight.w500),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
           Padding(padding: const EdgeInsets.symmetric(horizontal: 13), child: FilledButton.icon(onPressed: _newChat, icon: const Icon(Icons.add), label: const Text('محادثة جديدة'), style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)))),
           const SizedBox(height: 12),
           ListTile(leading: const Icon(Icons.person_outline), title: const Text('الملف الشخصي'), onTap: _openProfile),
@@ -745,7 +837,11 @@ class _ChatPageState extends State<ChatPage> {
             return ListTile(dense: true, leading: const Icon(Icons.chat_bubble_outline, size: 19), title: Text(item['title']?.toString() ?? 'محادثة', maxLines: 1, overflow: TextOverflow.ellipsis), onTap: () => _openConversation(id), trailing: PopupMenuButton<String>(onSelected: (value) { if (value == 'delete') _deleteConversation(id); }, itemBuilder: (_) => const [PopupMenuItem(value: 'delete', child: Text('حذف المحادثة'))], child: const Icon(Icons.more_horiz, color: appMuted)));
           })),
           const Divider(height: 1),
-          Padding(padding: const EdgeInsets.all(16), child: Text(_user?['username']?.toString() ?? 'حساب مسلم', style: const TextStyle(fontWeight: FontWeight.w800))),
+          ListTile(
+            leading: const Icon(Icons.logout_rounded, color: Colors.redAccent),
+            title: const Text('تسجيل الخروج', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w700)),
+            onTap: _confirmLogout,
+          ),
         ])),
       );
 }
@@ -803,47 +899,3 @@ class _TypingIndicatorState extends State<TypingIndicator>
       );
 }
 
-class ProfilePage extends StatefulWidget {
-  const ProfilePage({super.key, required this.api, required this.onLogout});
-  final ApiClient api;
-  final VoidCallback onLogout;
-  @override
-  State<ProfilePage> createState() => _ProfilePageState();
-}
-
-class _ProfilePageState extends State<ProfilePage> {
-  Map<String, dynamic>? _data;
-  bool _loading = true;
-  @override
-  void initState() { super.initState(); _load(); }
-  Future<void> _load() async { try { final result = await widget.api.me(); if (mounted) setState(() { _data = result['user'] is Map ? Map<String, dynamic>.from(result['user']) : null; _loading = false; }); } catch (_) { if (mounted) setState(() => _loading = false); } }
-
-  @override
-  Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(appBar: AppBar(title: const Text('الملف الشخصي')), body: _loading ? const Center(child: CircularProgressIndicator()) : ListView(padding: const EdgeInsets.all(20), children: [
-    const SizedBox(height: 18), Center(child: CircleAvatar(radius: 44, backgroundColor: Theme.of(context).colorScheme.surface, child: const Icon(Icons.person_outline, size: 42))), const SizedBox(height: 14),
-    Center(child: Text(_data?['username']?.toString() ?? 'مستخدم مسلم', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900))),
-    Center(child: Text(_data?['email']?.toString() ?? '', style: const TextStyle(color: appMuted))),
-    const SizedBox(height: 22),
-    _ProfileStat(label: 'عدد الدعوات', value: (_data?['referral_count'] ?? 0).toString(), icon: Icons.group_outlined),
-    const SizedBox(height: 12),
-    Card(child: Padding(padding: const EdgeInsets.all(17), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('هوية المطور', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)), const SizedBox(height: 12), const Text('محمد · @mouhamed_ma', style: TextStyle(fontWeight: FontWeight.w700)), const SizedBox(height: 8), const Text('قناة المطور: t.me/quran_maa', style: TextStyle(color: appMuted)), const SizedBox(height: 12), Wrap(spacing: 8, runSpacing: 8, children: [TextButton.icon(onPressed: () => launchUrl(Uri.parse('https://t.me/quran_maa'), mode: LaunchMode.externalApplication), icon: const Icon(Icons.send), label: const Text('تيليغرام')), TextButton.icon(onPressed: () => launchUrl(Uri.parse('https://www.instagram.com/mohaa_raaa?avpt=MXJ6NzNjbXhndGZsNw=='), mode: LaunchMode.externalApplication), icon: const Icon(Icons.camera_alt_outlined), label: const Text('إنستغرام')), TextButton.icon(onPressed: () => launchUrl(Uri.parse('https://www.tiktok.com/@moha_maaa'), mode: LaunchMode.externalApplication), icon: const Icon(Icons.music_note), label: const Text('تيك توك'))])]))),
-    ListTile(leading: const Icon(Icons.card_giftcard_outlined), title: const Text('تخصيص بطاقة الدعوة'), trailing: const Icon(Icons.chevron_left), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => InvitePage(api: widget.api)))),
-    ListTile(leading: const Icon(Icons.mail_outline), title: const Text('التواصل مع المطور'), subtitle: const Text('mouhamed.support@gmail.com'), onTap: () => launchUrl(Uri.parse('mailto:mouhamed.support@gmail.com'))),
-    const SizedBox(height: 14),
-    OutlinedButton.icon(onPressed: _confirmDelete, icon: const Icon(Icons.delete_outline, color: Colors.redAccent), label: const Text('حذف الحساب وبياناته', style: TextStyle(color: Colors.redAccent))),
-  ])));
-
-  Future<void> _confirmDelete() async {
-    final confirm = await showDialog<bool>(context: context, builder: (context) => AlertDialog(title: const Text('حذف الحساب نهائياً؟'), content: const Text('سيتم حذف حسابك ومحادثاتك وإعداداتك من مساحة البيانات الأساسية. هذا الإجراء لا يمكن التراجع عنه.'), actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('حذف الحساب'))]));
-    if (confirm != true) return;
-    try { await widget.api.deleteAccount(); widget.onLogout(); if (mounted) Navigator.pop(context); }
-    catch (error) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString()))); }
-  }
-}
-
-class _ProfileStat extends StatelessWidget {
-  const _ProfileStat({required this.label, required this.value, required this.icon});
-  final String label; final String value; final IconData icon;
-  @override
-  Widget build(BuildContext context) => Card(child: Padding(padding: const EdgeInsets.all(16), child: Row(children: [Icon(icon, size: 25, color: Theme.of(context).colorScheme.primary), const SizedBox(width: 12), Expanded(child: Text(label, style: const TextStyle(fontWeight: FontWeight.w700))), Text(value, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 18))])));
-}
