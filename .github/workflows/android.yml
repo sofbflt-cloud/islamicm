@@ -22,7 +22,11 @@ jobs:
         run: |
           cat release/source-chunks/part-* | base64 --decode > release/muslim-islamic-ai-source.tar.xz
           echo "$(cat release/source-chunks/SHA256SUMS)" | sha256sum --check
-          tar -xJf release/muslim-islamic-ai-source.tar.xz -C .
+          if [ ! -d mobile ] || [ ! -d worker ]; then
+            tar -xJf release/muslim-islamic-ai-source.tar.xz -C .
+          else
+            echo "Using the current source directories in the repository; the archived bootstrap copy is not overlaid."
+          fi
       - name: Correct archived VerifyPage syntax
         run: python3 release/patches/fix_verify_page.py mobile/lib/main.dart
       - name: Preserve existing auth data namespace
@@ -66,7 +70,11 @@ jobs:
         run: |
           cat release/source-chunks/part-* | base64 --decode > release/muslim-islamic-ai-source.tar.xz
           echo "$(cat release/source-chunks/SHA256SUMS)" | sha256sum --check
-          tar -xJf release/muslim-islamic-ai-source.tar.xz -C .
+          if [ ! -d mobile ] || [ ! -d worker ]; then
+            tar -xJf release/muslim-islamic-ai-source.tar.xz -C .
+          else
+            echo "Using the current source directories in the repository; the archived bootstrap copy is not overlaid."
+          fi
       - name: Correct archived VerifyPage syntax
         run: python3 release/patches/fix_verify_page.py mobile/lib/main.dart
       - name: Preserve existing auth data namespace
