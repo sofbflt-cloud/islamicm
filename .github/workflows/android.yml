@@ -109,17 +109,6 @@ jobs:
       - name: Generate Android launcher icons
         working-directory: mobile
         run: dart run flutter_launcher_icons
-      - name: Publish complete Android platform files
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add mobile/android mobile/assets mobile/pubspec.yaml
-          if ! git diff --cached --quiet; then
-            git commit -m "Add generated Android platform and branded launcher resources"
-            git push origin HEAD:main
-          else
-            echo "Android platform files are already committed."
-          fi
       - name: Format Dart sources
         working-directory: mobile
         run: |
