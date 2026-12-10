@@ -15,11 +15,15 @@ final ValueNotifier<ThemeMode> appThemeMode = ValueNotifier(ThemeMode.dark);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Restore persistent native downloads before the user opens the library.
+  // Start persistent native downloads once, before any page is opened.
+  // Library and model transfers both survive route changes and can be restored
+  // when the app returns from the background.
   try {
+    await LocalShamelaLibrary.instance.initializeBackgroundDownloads();
     await OfflineModelService.instance.initializeBackgroundDownloads();
   } catch (_) {
-    // The app remains usable if background-download initialization is unavailable.
+    // Keep sign-in and online chat available even if background downloads
+    // cannot initialize on a particular device. Each service retries on open.
   }
   runApp(const MuslimApp());
 }
@@ -115,12 +119,12 @@ class MuslimApp extends StatelessWidget {
       headlineLarge: base.textTheme.headlineLarge?.copyWith(fontSize: 25, fontWeight: FontWeight.w800, letterSpacing: -0.4),
       headlineMedium: base.textTheme.headlineMedium?.copyWith(fontSize: 22, fontWeight: FontWeight.w800),
       headlineSmall: base.textTheme.headlineSmall?.copyWith(fontSize: 20, fontWeight: FontWeight.w700),
-      titleLarge: base.textTheme.titleLarge?.copyWith(fontSize: 18, fontWeight: FontWeight.w700),
-      titleMedium: base.textTheme.titleMedium?.copyWith(fontSize: 15, fontWeight: FontWeight.w700),
-      bodyLarge: base.textTheme.bodyLarge?.copyWith(fontSize: 15, fontWeight: FontWeight.w500, height: 1.65),
-      bodyMedium: base.textTheme.bodyMedium?.copyWith(fontSize: 14, fontWeight: FontWeight.w400, height: 1.55),
-      bodySmall: base.textTheme.bodySmall?.copyWith(fontSize: 12, fontWeight: FontWeight.w400, height: 1.45),
-      labelLarge: base.textTheme.labelLarge?.copyWith(fontSize: 13, fontWeight: FontWeight.w700),
+      titleLarge: base.textTheme.titleLarge?.copyWith(fontSize: 20, fontWeight: FontWeight.w800),
+      titleMedium: base.textTheme.titleMedium?.copyWith(fontSize: 17, fontWeight: FontWeight.w700),
+      bodyLarge: base.textTheme.bodyLarge?.copyWith(fontSize: 16, fontWeight: FontWeight.w600, height: 1.7),
+      bodyMedium: base.textTheme.bodyMedium?.copyWith(fontSize: 15, fontWeight: FontWeight.w500, height: 1.6),
+      bodySmall: base.textTheme.bodySmall?.copyWith(fontSize: 13, fontWeight: FontWeight.w500, height: 1.5),
+      labelLarge: base.textTheme.labelLarge?.copyWith(fontSize: 14, fontWeight: FontWeight.w700),
     );
     return base.copyWith(
       colorScheme: colors,
@@ -136,13 +140,13 @@ class MuslimApp extends StatelessWidget {
         centerTitle: false,
         titleSpacing: 18,
         toolbarHeight: 58,
-        titleTextStyle: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700, letterSpacing: -.2),
+        titleTextStyle: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800, letterSpacing: -.2),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: appPanel,
-        hintStyle: const TextStyle(color: appMuted, fontWeight: FontWeight.w500, fontSize: 14),
-        labelStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+        hintStyle: const TextStyle(color: appMuted, fontWeight: FontWeight.w600, fontSize: 15),
+        labelStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none),
         enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: const BorderSide(color: appLine, width: .7)),
         focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: const BorderSide(color: Color(0xFF77777D), width: 1)),
@@ -171,9 +175,9 @@ class MuslimApp extends StatelessWidget {
           foregroundColor: appBlack,
           disabledBackgroundColor: const Color(0xFF424247),
           disabledForegroundColor: const Color(0xFFB8B8BC),
-          minimumSize: const Size(48, 48),
+          minimumSize: const Size(50, 50),
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17)),
         ),
       ),
@@ -182,9 +186,16 @@ class MuslimApp extends StatelessWidget {
           foregroundColor: Colors.white,
           side: const BorderSide(color: appLine),
           minimumSize: const Size(46, 46),
-          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+          textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17)),
         ),
+      ),
+      listTileTheme: const ListTileThemeData(
+        iconColor: foreground,
+        contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 3),
+        minVerticalPadding: 10,
+        titleTextStyle: TextStyle(color: foreground, fontSize: 15, fontWeight: FontWeight.w700),
+        subtitleTextStyle: TextStyle(color: appMuted, fontSize: 13, fontWeight: FontWeight.w500, height: 1.45),
       ),
       dividerColor: appLine,
       textSelectionTheme: const TextSelectionThemeData(
