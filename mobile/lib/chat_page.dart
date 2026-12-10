@@ -745,7 +745,7 @@ class _TypingIndicatorState extends State<TypingIndicator>
           crossAxisAlignment: CrossAxisAlignment.center,
           children: List.generate(3, (index) {
             final begin = index * .18;
-            final end = (begin + .62).clamp(0.0, 1.0);
+            final end = (begin + .62).clamp(0.0, 1.0).toDouble();
             return AnimatedBuilder(
               animation: _controller,
               builder: (context, child) {

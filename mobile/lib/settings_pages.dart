@@ -121,7 +121,6 @@ class _PreferencesPageState extends State<PreferencesPage> {
     setState(() => _saving = true);
     try {
       await widget.api.updatePreferences({'language': _language, 'response_length': _length, 'custom_instructions': _instructions.text, 'haptics': _haptics});
-      widget.onThemeChanged(_theme);
       if (mounted) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حفظ التفضيلات.'))); Navigator.pop(context); }
     } catch (error) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString()))); }
     finally { if (mounted) setState(() => _saving = false); }
