@@ -624,7 +624,9 @@ class _ChatPageState extends State<ChatPage> {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   IconButton(
-                    onPressed: _showAttachmentOptions,
+                    onPressed: _localMode
+                        ? () => _toast('تحليل الصور متاح في وضع الإنترنت فقط.')
+                        : _showAttachmentOptions,
                     tooltip: 'إرفاق صورة',
                     icon: const Icon(Icons.add_rounded, color: Colors.white, size: 25),
                   ),

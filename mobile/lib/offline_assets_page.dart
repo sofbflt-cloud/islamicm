@@ -317,9 +317,9 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
                   Expanded(child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('مصدر المكتبة الرسمي', style: TextStyle(fontWeight: FontWeight.w800)),
+                      Text('مصدر بيانات المكتبة المثبّت', style: TextStyle(fontWeight: FontWeight.w800)),
                       SizedBox(height: 4),
-                      Text('dev.shamela.ws · مضبوط تلقائياً داخل التطبيق', style: TextStyle(color: Colors.grey, fontSize: 11)),
+                      Text('رابط ثابت داخل هذا الإصدار · لا يمكن تغييره من الحساب', style: TextStyle(color: Colors.grey, fontSize: 11)),
                     ],
                   )),
                   Icon(Icons.lock_outline_rounded, color: Colors.grey, size: 18),
@@ -327,7 +327,7 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
               ),
               const SizedBox(height: 10),
               const Text(
-                'يستخدم التطبيق رابط البيانات الرسمي الثابت. لا حاجة لإدخال روابط أو اختيار ملفات من مصادر خارجية.',
+                'يستخدم التطبيق رابط تنزيل مثبتاً في هذا الإصدار. لا يظهر للمستخدم حقل لتغييره، ولا تُستبدل المكتبة الحالية إلا بعد نجاح فحص الملف وقواعد بياناته.',
                 style: TextStyle(color: Colors.grey, fontSize: 12, height: 1.6),
               ),
               const SizedBox(height: 10),
