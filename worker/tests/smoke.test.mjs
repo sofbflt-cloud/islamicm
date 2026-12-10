@@ -135,7 +135,7 @@ test('Cloudflare fast text fallback disables hidden GLM thinking but complex pro
   }, [{ role: 'user', content: 'ما معنى الإحسان؟' }], 'تعليمات');
   assert.equal(result.text, 'إجابة سريعة.');
   assert.equal(captured.model, '@cf/zai-org/glm-4.7-flash');
-  assert.deepEqual(captured.options.chat_template_kwargs, { enable_thinking: false });
+  assert.equal(JSON.stringify(captured.options.chat_template_kwargs), JSON.stringify({ enable_thinking: false }));
   assert.equal(captured.options.max_tokens, 1100);
 
   await context.callWorkersAi({
