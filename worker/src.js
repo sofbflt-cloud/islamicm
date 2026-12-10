@@ -122,6 +122,8 @@ function smtpFailureCode(error) {
     if ([421, 450, 451, 452, 454].includes(code)) return 'SMTP_TEMPORARY_FAILURE';
     if ([550, 551, 552, 553].includes(code)) return 'SMTP_RECIPIENT_REJECTED';
   }
+  if (message.startsWith('SMTP_TIMEOUT_')) return 'SMTP_TIMEOUT';
+  if (message.startsWith('SMTP_UNEXPECTED_') || message === 'SMTP_MALFORMED_REPLY') return 'SMTP_PROTOCOL_ERROR';
   if (message.startsWith('SMTP_')) return message;
   return 'SMTP_CONNECTION_FAILED';
 }
@@ -129,13 +131,17 @@ function smtpFailureCode(error) {
 function otpDeliveryMessage(error, fallback) {
   switch (String(error?.message || '')) {
     case 'SMTP_AUTH_FAILED':
-      return 'رفض Gmail تسجيل الدخول. تأكد أن SMTP_USER هو عنوان حساب Gmail الصحيح، وأن SMTP_APP_PASSWORD كلمة مرور تطبيق صالحة من 16 حرفاً. المسافات بين مجموعات كلمة المرور مقبولة.';
+      return 'رفض Gmail تسجيل الدخول. تحقق من حساب Gmail المرسل وكلمة مرور التطبيق المكونة من 16 حرفاً.';
     case 'SMTP_APP_PASSWORD_INVALID':
       return 'تنسيق كلمة مرور تطبيق Gmail غير صحيح؛ يجب أن تحتوي 16 حرفاً بعد حذف المسافات.';
     case 'SMTP_USER_INVALID':
       return 'عنوان SMTP_USER غير صالح. استخدم عنوان البريد الكامل لحساب Gmail المرسل.';
     case 'SMTP_CONNECTION_FAILED':
-      return 'تعذر الاتصال بخادم Gmail لإرسال الرمز. حاول مجدداً بعد قليل.';
+      return 'تعذر إنشاء اتصال آمن بخادم Gmail. تحقق من إعدادات البريد ثم حاول مجدداً.';
+    case 'SMTP_TIMEOUT':
+      return 'تأخر خادم Gmail عن الاستجابة وانتهت مهلة الإرسال. حاول مجدداً بعد قليل.';
+    case 'SMTP_PROTOCOL_ERROR':
+      return 'أعاد خادم البريد استجابة غير متوقعة. لم يكتمل إرسال رمز التحقق؛ حاول مجدداً.';
     case 'SMTP_TEMPORARY_FAILURE':
       return 'خادم Gmail رفض الإرسال مؤقتاً. حاول مجدداً بعد دقائق.';
     case 'SMTP_RECIPIENT_REJECTED':
@@ -158,76 +164,135 @@ async function sendSmtpEmail(env, to, subject, textBody, htmlBody) {
   let reader;
   let writer;
   let stage = 'connect';
+  const deadline = Date.now() + 18000;
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let buffer = '';
-  async function readReply() {
+
+  async function withinDeadline(promise) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error('SMTP_TIMEOUT_' + stage.toUpperCase());
+    let timer;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('SMTP_TIMEOUT_' + stage.toUpperCase())), remaining);
+        })
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function readReply(expectedCodes) {
     const lines = [];
+    let firstCode = null;
     while (true) {
       while (!buffer.includes('\n')) {
-        const { value, done } = await reader.read();
-        if (done) throw new Error('SMTP_CONNECTION_CLOSED');
-        buffer += decoder.decode(value, { stream: true });
+        const result = await withinDeadline(reader.read());
+        if (result.done) throw new Error('SMTP_CONNECTION_CLOSED');
+        buffer += decoder.decode(result.value, { stream: true });
       }
       const index = buffer.indexOf('\n');
       const line = buffer.slice(0, index).replace(/\r$/, '');
       buffer = buffer.slice(index + 1);
+      const codeText = line.slice(0, 3);
+      if (!/^\d{3}$/.test(codeText) || line.length < 4) throw new Error('SMTP_MALFORMED_REPLY');
+      const code = Number(codeText);
+      if (firstCode === null) firstCode = code;
+      if (code !== firstCode) throw new Error('SMTP_MALFORMED_REPLY');
       lines.push(line);
-      if (line.length >= 4 && line[3] === ' ') break;
+      if (line[3] === ' ') break;
+      if (line[3] !== '-') throw new Error('SMTP_MALFORMED_REPLY');
     }
-    const code = Number(lines.at(-1)?.slice(0, 3));
-    if (!Number.isFinite(code) || code >= 400) throw new Error(`SMTP_${code}`);
+    const code = firstCode;
+    if (code >= 400) throw new Error('SMTP_' + code);
+    if (expectedCodes && !expectedCodes.includes(code)) throw new Error('SMTP_UNEXPECTED_' + code);
     return { code, lines };
   }
-  async function command(line) {
-    await writer.write(encoder.encode(`${line}\r\n`));
-    return readReply();
+
+  async function command(line, expectedCodes) {
+    await withinDeadline(writer.write(encoder.encode(line + '\r\n')));
+    return readReply(expectedCodes);
   }
 
   try {
     socket = connect({ hostname: 'smtp.gmail.com', port: 465 }, { secureTransport: 'on' });
-    await socket.opened;
+    await withinDeadline(socket.opened);
     reader = socket.readable.getReader();
     writer = socket.writable.getWriter();
+
     stage = 'greeting';
-    await readReply();
+    await readReply([220]);
     stage = 'ehlo';
-    await command(`EHLO ${String(env.SMTP_EHLO || 'muslim-app').trim()}`);
-    stage = 'authentication';
-    await command('AUTH LOGIN');
-    await command(btoa(smtpUser));
-    await command(btoa(appPassword));
+    await command('EHLO ' + String(env.SMTP_EHLO || 'muslim-app').trim(), [250]);
+
+    stage = 'auth_login';
+    await command('AUTH LOGIN', [334]);
+    stage = 'auth_username';
+    await command(btoa(smtpUser), [334]);
+    stage = 'auth_password';
+    await command(btoa(appPassword), [235]);
+
     stage = 'mail_from';
-    await command(`MAIL FROM:<${smtpUser}>`);
+    await command('MAIL FROM:<' + smtpUser + '>', [250]);
     stage = 'recipient';
-    await command(`RCPT TO:<${to}>`);
-    stage = 'message';
-    await command('DATA');
-    const boundary = `muslim_${uid().replace(/-/g, '')}`;
-    const subjectEncoded = `=?UTF-8?B?${b64(encoder.encode(subject))}?=`;
+    await command('RCPT TO:<' + to + '>', [250, 251]);
+    stage = 'data';
+    await command('DATA', [354]);
+
+    const boundary = 'muslim_' + uid().replace(/-/g, '');
+    const subjectEncoded = '=?UTF-8?B?' + b64(encoder.encode(subject)) + '?=';
     const textEncoded = wrapBase64(b64(encoder.encode(textBody)));
     const htmlEncoded = wrapBase64(b64(encoder.encode(htmlBody)));
     const message = [
-      `From: Muslim <${smtpUser}>`, `To: ${to}`, `Subject: ${subjectEncoded}`,
-      'MIME-Version: 1.0', `Content-Type: multipart/alternative; boundary="${boundary}"`, '',
-      `--${boundary}`, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', textEncoded,
-      `--${boundary}`, 'Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', htmlEncoded,
-      `--${boundary}--`, '.', ''
-    ].join('\r\n').replace(/\r?\n\./g, '\r\n..');
-    await writer.write(encoder.encode(message));
+      'From: Muslim <' + smtpUser + '>',
+      'To: ' + to,
+      'Subject: ' + subjectEncoded,
+      'MIME-Version: 1.0',
+      'Content-Type: multipart/alternative; boundary="' + boundary + '"',
+      '',
+      '--' + boundary,
+      'Content-Type: text/plain; charset=UTF-8',
+      'Content-Transfer-Encoding: base64',
+      '',
+      textEncoded,
+      '--' + boundary,
+      'Content-Type: text/html; charset=UTF-8',
+      'Content-Transfer-Encoding: base64',
+      '',
+      htmlEncoded,
+      '--' + boundary + '--',
+      '.',
+      ''
+    ].join('\r\n').replace(/(^|\r\n)\./g, '$1..');
+
+    stage = 'message';
+    await withinDeadline(writer.write(encoder.encode(message)));
     stage = 'acceptance';
-    await readReply();
+    await readReply([250]);
+    // A 250 response after DATA means the SMTP server accepted the message.
     console.info('SMTP_DELIVERY_ACCEPTED');
+
     stage = 'quit';
-    await command('QUIT');
+    try {
+      await command('QUIT', [221]);
+    } catch (error) {
+      // Do not report a delivery failure after Gmail has already accepted the message.
+      console.warn('SMTP_QUIT_FAILED', JSON.stringify({ failure: smtpFailureCode(error) }));
+    }
   } catch (error) {
     const failure = smtpFailureCode(error);
     console.error('SMTP_DELIVERY_FAILED', JSON.stringify({ stage, failure }));
     throw new Error(failure);
   } finally {
-    try { await writer?.close(); } catch { /* already closed */ }
-    try { await reader?.cancel(); } catch { /* already closed */ }
-    try { await socket?.close(); } catch { /* already closed */ }
+    try {
+      await socket?.close();
+    } catch { /* socket may already be closed */ }
+    try {
+      await reader?.cancel();
+    } catch { /* stream may already be closed */ }
   }
 }
 
