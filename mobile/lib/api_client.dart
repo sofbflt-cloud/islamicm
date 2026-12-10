@@ -170,6 +170,56 @@ class ApiClient {
   Future<Map<String, dynamic>> feedback(int rating, String note) =>
       request('/api/feedback', method: 'POST', auth: true, body: {'rating': rating, 'note': note});
 
+  // Community API — all access is session-authenticated and visibility is enforced server-side.
+  Future<Map<String, dynamic>> communityPosts({String? before, String? tag, String? authorId, int limit = 20}) {
+    final query = <String, String>{'limit': '$limit'};
+    if (before != null && before.isNotEmpty) query['before'] = before;
+    if (tag != null && tag.isNotEmpty) query['tag'] = tag;
+    if (authorId != null && authorId.isNotEmpty) query['author_id'] = authorId;
+    return request('/api/community/posts?${Uri(queryParameters: query).query}', auth: true);
+  }
+
+  Future<Map<String, dynamic>> createCommunityPost({
+    required String content,
+    String visibility = 'public',
+    List<String> tags = const [],
+  }) => request('/api/community/posts', method: 'POST', auth: true, body: {
+        'content': content,
+        'visibility': visibility,
+        'tags': tags,
+      });
+
+  Future<Map<String, dynamic>> toggleCommunityLike(String postId) =>
+      request('/api/community/posts/$postId/like', method: 'POST', auth: true);
+
+  Future<Map<String, dynamic>> communityComments(String postId) =>
+      request('/api/community/posts/$postId/comments', auth: true);
+
+  Future<Map<String, dynamic>> addCommunityComment(String postId, String content, {String? parentId}) =>
+      request('/api/community/posts/$postId/comments', method: 'POST', auth: true, body: {
+        'content': content,
+        if (parentId != null) 'parent_id': parentId,
+      });
+
+  Future<Map<String, dynamic>> communityProfile(String userId) =>
+      request('/api/community/users/$userId', auth: true);
+
+  Future<Map<String, dynamic>> toggleCommunityFollow(String userId) =>
+      request('/api/community/users/$userId/follow', method: 'POST', auth: true);
+
+  Future<Map<String, dynamic>> toggleCommunitySave(String postId) =>
+      request('/api/community/posts/$postId/save', method: 'POST', auth: true);
+
+  Future<Map<String, dynamic>> savedCommunityPosts() =>
+      request('/api/community/saved', auth: true);
+
+  Future<Map<String, dynamic>> reportCommunityPost(String postId, String reason) =>
+      request('/api/community/posts/$postId/report', method: 'POST', auth: true, body: {'reason': reason});
+
+  Future<void> deleteCommunityPost(String postId) async {
+    await request('/api/community/posts/$postId', method: 'DELETE', auth: true);
+  }
+
   Future<void> deleteAccount() async {
     await request('/api/auth/account', method: 'DELETE', auth: true);
     try {
