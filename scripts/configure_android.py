@@ -121,7 +121,7 @@ val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank() &&
     !releaseStorePassword.isNullOrBlank() &&
     !releaseKeyAlias.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrBlank() &&
-    java.io.File(releaseKeystorePath).isFile
+    file(releaseKeystorePath ?: "").isFile
 
 """
     if "val hasReleaseSigning" not in gradle:
