@@ -854,6 +854,8 @@ class OfflineModelDownloadState {
       status == TaskStatus.running ||
       status == TaskStatus.waitingToRetry ||
       status == TaskStatus.paused;
+
+  bool get isPaused => status == TaskStatus.paused;
 }
 
 /// On-device GGUF inference using llama.cpp. The model remains inside the
@@ -969,7 +971,7 @@ class OfflineModelService with WidgetsBindingObserver {
     if (record != null) {
       downloadState.value = OfflineModelDownloadState(
         status: record.status,
-        progress: record.progress.clamp(0.0, 1.0),
+        progress: record.progress.clamp(0.0, 1.0).toDouble(),
         error: _statusError(record.status),
       );
       return;
@@ -1006,7 +1008,7 @@ class OfflineModelService with WidgetsBindingObserver {
     if (update is TaskProgressUpdate) {
       downloadState.value = OfflineModelDownloadState(
         status: TaskStatus.running,
-        progress: update.progress.clamp(0.0, 1.0),
+        progress: update.progress.clamp(0.0, 1.0).toDouble(),
       );
       return;
     }
@@ -1071,7 +1073,7 @@ class OfflineModelService with WidgetsBindingObserver {
     )) {
       downloadState.value = OfflineModelDownloadState(
         status: record.status,
-        progress: record.progress.clamp(0.0, 1.0),
+        progress: record.progress.clamp(0.0, 1.0).toDouble(),
       );
       if (record.status == TaskStatus.paused) {
         final task = await downloader.taskForId(_downloadTaskId);
@@ -1115,7 +1117,7 @@ class OfflineModelService with WidgetsBindingObserver {
       )) {
         downloadState.value = OfflineModelDownloadState(
           status: latest.status,
-          progress: latest.progress.clamp(0.0, 1.0),
+          progress: latest.progress.clamp(0.0, 1.0).toDouble(),
         );
         return;
       }
