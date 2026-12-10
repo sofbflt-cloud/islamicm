@@ -642,9 +642,8 @@ async function searchQafPassages(env, input) {
 
 async function callWorkersAi(env, input, instructions) {
   if (!env.AI) throw new Error('AI_NOT_CONFIGURED');
-  // Qwen 3.8 27B supports text + image_url content in Workers AI's
-  // OpenAI-compatible chat message shape, so image upload still works
-  // when external OpenAI/Qaf credentials have not been configured.
+  // Keep image analysis on the multimodal Qwen model. Use the faster
+  // multilingual GLM Flash model for ordinary text when no override is set.
   const messages = [
     { role: 'system', content: instructions },
     ...input.map((item) => {
@@ -659,7 +658,8 @@ async function callWorkersAi(env, input, instructions) {
       };
     })
   ];
-  const model = String(env.CLOUDFLARE_AI_MODEL || (needsDeeperReasoning(latestUserText(input))
+  const hasImage = input.some((item) => Array.isArray(item.content) && item.content.some((part) => part.type === 'input_image'));
+  const model = String(env.CLOUDFLARE_AI_MODEL || (hasImage || needsDeeperReasoning(latestUserText(input))
     ? '@cf/qwen/qwen3.8-27b'
     : '@cf/zai-org/glm-4.7-flash'));
   const result = await env.AI.run(model, {

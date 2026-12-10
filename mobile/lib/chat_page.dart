@@ -691,7 +691,17 @@ class _ChatPageState extends State<ChatPage> {
           ListTile(leading: const Icon(Icons.person_outline), title: const Text('الملف الشخصي'), onTap: _openProfile),
           ListTile(leading: const Icon(Icons.card_giftcard_outlined), title: const Text('بطاقة دعوة صديق'), onTap: _openInvite),
           ListTile(leading: const Icon(Icons.tune_rounded), title: const Text('الإعدادات والتخصيص'), onTap: _openSettings),
-          ListTile(leading: const Icon(Icons.offline_bolt_rounded), title: const Text('المكتبة والذكاء المحلي'), onTap: _openOfflineAssets),
+          SwitchListTile(
+            secondary: const Icon(Icons.offline_bolt_rounded),
+            title: const Text('استخدام النموذج المحلي'),
+            subtitle: const Text('إجابة على الجهاز دون إرسال السؤال إلى الخادم'),
+            value: _localMode,
+            onChanged: (value) {
+              setState(() => _localMode = value);
+              Navigator.pop(context);
+            },
+          ),
+          ListTile(leading: const Icon(Icons.menu_book_outlined), title: const Text('إدارة المكتبة المحلية'), onTap: _openOfflineAssets),
           const Divider(height: 14),
           const Padding(padding: EdgeInsets.fromLTRB(18, 8, 18, 6), child: Text('المحادثات الأخيرة', style: TextStyle(color: appMuted, fontWeight: FontWeight.w800, fontSize: 12))),
           Expanded(child: _conversations.isEmpty ? const Center(child: Text('لا توجد محادثات سابقة', style: TextStyle(color: appMuted))) : ListView.builder(itemCount: _conversations.length, itemBuilder: (context, index) {
