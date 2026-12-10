@@ -21,7 +21,6 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
   bool _modelDownloaded = false;
   bool _modelLoaded = false;
   double _libraryProgress = 0;
-  double _modelProgress = 0;
   double _loadProgress = 0;
   double _extractProgress = 0;
   String? _message;
@@ -425,7 +424,7 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
                         width: 40,
                         height: 40,
                         decoration: BoxDecoration(
-                          color: appPanel2,
+                          color: const Color(0xFF222225),
                           borderRadius: BorderRadius.circular(13),
                         ),
                         child: const Icon(Icons.memory_rounded, size: 21),
@@ -448,18 +447,18 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
                   const SizedBox(height: 6),
                   const Text(
                     'نموذج لغوي يعمل على الهاتف دون اتصال. يُنزّل مرة واحدة ويُحفظ داخل مساحة التطبيق الخاصة.',
-                    style: TextStyle(fontSize: 13, height: 1.6, color: appMuted),
+                    style: TextStyle(fontSize: 13, height: 1.6, color: const Color(0xFF9B9BA2)),
                   ),
                   const SizedBox(height: 10),
                   Row(
                     children: const [
-                      Icon(Icons.storage_rounded, size: 15, color: appMuted),
+                      Icon(Icons.storage_rounded, size: 15, color: const Color(0xFF9B9BA2)),
                       SizedBox(width: 6),
-                      Text('1.28 GB', style: TextStyle(fontSize: 12, color: appMuted, fontWeight: FontWeight.w600)),
+                      Text('1.28 GB', style: TextStyle(fontSize: 12, color: const Color(0xFF9B9BA2), fontWeight: FontWeight.w600)),
                       SizedBox(width: 13),
-                      Icon(Icons.verified_outlined, size: 15, color: appMuted),
+                      Icon(Icons.verified_outlined, size: 15, color: const Color(0xFF9B9BA2)),
                       SizedBox(width: 6),
-                      Text('Apache-2.0', style: TextStyle(fontSize: 12, color: appMuted)),
+                      Text('Apache-2.0', style: TextStyle(fontSize: 12, color: const Color(0xFF9B9BA2))),
                     ],
                   ),
                   if (downloading) ...[
@@ -473,7 +472,7 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
                         ),
                         Text(
                           percent.toString() + '%',
-                          style: const TextStyle(fontSize: 12, color: appMuted, fontWeight: FontWeight.w700),
+                          style: const TextStyle(fontSize: 12, color: const Color(0xFF9B9BA2), fontWeight: FontWeight.w700),
                         ),
                       ],
                     ),
@@ -483,14 +482,14 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
                       child: LinearProgressIndicator(
                         value: transfer.progress <= 0 ? null : transfer.progress,
                         minHeight: 6,
-                        backgroundColor: appPanel2,
+                        backgroundColor: const Color(0xFF222225),
                         color: Colors.white,
                       ),
                     ),
                     const SizedBox(height: 8),
                     const Text(
                       'يمكنك العودة إلى المحادثة أو مغادرة الصفحة. سيظل مدير التنزيل يتابع المهمة ويستعيد حالتها عند فتح التطبيق مجدداً.',
-                      style: TextStyle(fontSize: 11, height: 1.55, color: appMuted),
+                      style: TextStyle(fontSize: 11, height: 1.55, color: const Color(0xFF9B9BA2)),
                     ),
                   ],
                   if (transfer.error != null && !downloading) ...[
@@ -548,14 +547,14 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
                       alignment: Alignment.centerLeft,
                       child: TextButton.icon(
                         onPressed: _modelBusy ? null : _deleteModel,
-                        icon: const Icon(Icons.delete_outline_rounded, size: 18, color: appMuted),
-                        label: const Text('حذف النموذج من الجهاز', style: TextStyle(color: appMuted, fontSize: 12)),
+                        icon: const Icon(Icons.delete_outline_rounded, size: 18, color: const Color(0xFF9B9BA2)),
+                        label: const Text('حذف النموذج من الجهاز', style: TextStyle(color: const Color(0xFF9B9BA2), fontSize: 12)),
                       ),
                     ),
                   const SizedBox(height: 2),
                   const Text(
                     'النموذج المحلي نصّي ولا يحلل الصور حالياً. تحليل الصور يحتاج وضع الإنترنت.',
-                    style: TextStyle(fontSize: 11, height: 1.5, color: appMuted),
+                    style: TextStyle(fontSize: 11, height: 1.5, color: const Color(0xFF9B9BA2)),
                   ),
                 ],
               ),
