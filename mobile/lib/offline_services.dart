@@ -1321,9 +1321,7 @@ class OfflineModelDownloadState {
 /// Downloads are enqueued in the native background downloader and tracked
 /// independently of the current Flutter route.
 class OfflineModelService with WidgetsBindingObserver {
-  OfflineModelService._() {
-    _controller = llama.LlamaController();
-  }
+  OfflineModelService._();
 
   static final OfflineModelService instance = OfflineModelService._();
 
@@ -1336,10 +1334,16 @@ class OfflineModelService with WidgetsBindingObserver {
       'https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf?download=true';
   static const _downloadTaskId = 'muslim-qwen3-17b-q4km-v2';
 
-  Stream<double> get loadProgress => _controller.loadProgress;
+  Stream<double> get loadProgress =>
+      _controller?.loadProgress ?? const Stream<double>.empty();
 
-  late llama.LlamaController _controller;
+  llama.LlamaController? _controller;
   bool _loaded = false;
+  bool _generating = false;
+  bool _unloading = false;
+  Future<void>? _loadFuture;
+  Future<void>? _unloadFuture;
+  Completer<void>? _generationFinished;
   Future<void>? _backgroundInitialization;
   StreamSubscription<TaskUpdate>? _downloadUpdates;
 
@@ -1418,9 +1422,12 @@ class OfflineModelService with WidgetsBindingObserver {
   Future<void> refreshDownloadState() async {
     final file = await _modelFile;
     if (await _isValidModelFile(file)) {
-      downloadState.value = const OfflineModelDownloadState(
+      final size = await file.length();
+      downloadState.value = OfflineModelDownloadState(
         status: TaskStatus.complete,
         progress: 1,
+        expectedBytes: size,
+        downloadedBytes: size,
         downloaded: true,
       );
       return;
@@ -1428,9 +1435,16 @@ class OfflineModelService with WidgetsBindingObserver {
 
     final record = await FileDownloader().database.recordForId(_downloadTaskId);
     if (record != null) {
+      final task = await FileDownloader().taskForId(_downloadTaskId);
+      final expected = task is DownloadTask ? await task.expectedFileSize() : -1;
+      final expectedBytes = expected > 0 ? expected : null;
       downloadState.value = OfflineModelDownloadState(
         status: record.status,
         progress: record.progress.clamp(0.0, 1.0).toDouble(),
+        expectedBytes: expectedBytes,
+        downloadedBytes: expectedBytes == null
+            ? 0
+            : (expectedBytes * record.progress.clamp(0.0, 1.0)).round(),
         error: _statusError(record.status),
       );
       return;
@@ -1438,13 +1452,15 @@ class OfflineModelService with WidgetsBindingObserver {
 
     final activeTask = await FileDownloader().taskForId(_downloadTaskId);
     if (activeTask != null) {
-      downloadState.value = const OfflineModelDownloadState(
+      final expected = activeTask is DownloadTask
+          ? await activeTask.expectedFileSize()
+          : -1;
+      downloadState.value = OfflineModelDownloadState(
         status: TaskStatus.enqueued,
-        progress: 0,
+        expectedBytes: expected > 0 ? expected : null,
       );
       return;
     }
-
     downloadState.value = const OfflineModelDownloadState();
   }
 
@@ -1468,6 +1484,12 @@ class OfflineModelService with WidgetsBindingObserver {
       downloadState.value = OfflineModelDownloadState(
         status: TaskStatus.running,
         progress: update.progress.clamp(0.0, 1.0).toDouble(),
+        expectedBytes: update.hasExpectedFileSize ? update.expectedFileSize : downloadState.value.expectedBytes,
+        downloadedBytes: update.hasExpectedFileSize
+            ? (update.expectedFileSize * update.progress.clamp(0.0, 1.0)).round()
+            : downloadState.value.downloadedBytes,
+        networkSpeedMbPerSecond: update.hasNetworkSpeed ? update.networkSpeed : downloadState.value.networkSpeedMbPerSecond,
+        timeRemaining: update.hasTimeRemaining ? update.timeRemaining : downloadState.value.timeRemaining,
       );
       return;
     }
@@ -1591,41 +1613,146 @@ class OfflineModelService with WidgetsBindingObserver {
     );
   }
 
+  Future<bool> _controlModelTask(
+    Future<bool> Function(DownloadTask task) action,
+  ) async {
+    await ensurePersistentDownloaderStarted();
+    final task = await FileDownloader().taskForId(_downloadTaskId);
+    if (task is! DownloadTask) return false;
+    final changed = await action(task);
+    await refreshDownloadState();
+    return changed;
+  }
+
+  Future<bool> pauseDownload() =>
+      _controlModelTask((task) => FileDownloader().pause(task));
+
+  Future<bool> resumeDownload() =>
+      _controlModelTask((task) => FileDownloader().resume(task));
+
+  Future<bool> cancelDownload() =>
+      _controlModelTask((task) => FileDownloader().cancel(task));
+
   Future<bool> get isLoaded async {
+    final controller = _controller;
+    if (!_loaded || controller == null || _unloading) return false;
     try {
-      _loaded = await _controller.isModelLoaded();
+      _loaded = await controller.isModelLoaded();
     } catch (_) {
       _loaded = false;
     }
     return _loaded;
   }
 
-  Future<void> load() async {
+  String? localModelMemoryError(DeviceRuntimeStats? stats) {
     if (!Platform.isAndroid) {
-      throw const OfflineAssetException(
-        'تشغيل النموذج المحلي متاح في نسخة Android الحالية فقط.',
-      );
+      return 'تشغيل النموذج المحلي متاح في نسخة Android فقط.';
     }
+    if (stats == null) {
+      return 'تعذر قراءة ذاكرة الجهاز. حدّث التطبيق أو Android ثم أعد المحاولة.';
+    }
+    const minimumTotalRam = 4 * 1024 * 1024 * 1024;
+    const minimumAvailableRam = 1800 * 1024 * 1024;
+    if (stats.lowRamDevice || stats.lowMemory ||
+        stats.totalRamBytes < minimumTotalRam ||
+        stats.availableRamBytes < minimumAvailableRam) {
+      final available = formatStorageBytes(stats.availableRamBytes);
+      return 'ذاكرة الهاتف غير كافية لتشغيل نموذج 1.28 GB بأمان. '
+          'المتاح حالياً: ' + available + '. أغلق التطبيقات الأخرى ثم حاول مجدداً، '
+          'أو استخدم وضع الإنترنت.';
+    }
+    return null;
+  }
 
-    final file = await _modelFile;
-    if (!await _isValidModelFile(file)) {
-      throw const OfflineAssetException('نزّل النموذج المحلي أولاً أو أعد تنزيل الملف غير المكتمل.');
+  llama.LlamaController _controllerOrCreate() =>
+      _controller ??= llama.LlamaController();
+
+  Future<void> load() {
+    final existing = _loadFuture;
+    if (existing != null) return existing;
+    final pending = _loadSafely();
+    _loadFuture = pending;
+    return pending.whenComplete(() {
+      if (identical(_loadFuture, pending)) _loadFuture = null;
+    });
+  }
+
+  Future<void> _disposeControllerSafely() async {
+    final controller = _controller;
+    _controller = null;
+    _loaded = false;
+    if (controller == null) return;
+    try {
+      await controller.stop();
+    } catch (_) {
+      // Stop may be a no-op when no generation is active.
+    }
+    try {
+      await controller.dispose();
+    } catch (_) {
+      // Drop the Dart reference even if native cleanup reports an error.
+    }
+  }
+
+  Future<void> _loadSafely() async {
+    if (_unloading) {
+      throw const OfflineAssetException('النموذج قيد الإيقاف. انتظر لحظة ثم حاول مجدداً.');
     }
     if (await isLoaded) return;
 
-    final gpu = await _controller.detectGpu();
-    await _controller.loadModel(
-      modelPath: file.path,
-      threads: 4,
-      contextSize: 2048,
-      gpuLayers: gpu.recommendedGpuLayers,
-    );
-
-    _loaded = await _controller.isModelLoaded();
-    if (!_loaded) {
+    final file = await _modelFile;
+    if (!await _isValidModelFile(file)) {
       throw const OfflineAssetException(
-        'تعذر تحميل النموذج إلى الذاكرة. قد لا تتوفر ذاكرة كافية على هذا الجهاز.',
+        'ملف النموذج المحلي غير مكتمل أو غير صالح. أعد تنزيل ملف GGUF ثم حاول مجدداً.',
       );
+    }
+
+    final stats = await readDeviceRuntimeStats();
+    final memoryError = localModelMemoryError(stats);
+    if (memoryError != null) throw OfflineAssetException(memoryError);
+
+    final availableStorage = stats!.availableStorageBytes;
+    if (availableStorage < 256 * 1024 * 1024) {
+      throw OfflineAssetException(
+        'مساحة التخزين المتاحة منخفضة جداً (' +
+            formatStorageBytes(availableStorage) +
+            '). حرّر مساحة قبل تحميل النموذج.',
+      );
+    }
+
+    try {
+      final controller = _controllerOrCreate();
+      // Use a conservative CPU configuration until GPU behavior is validated
+      // on this target handset and its driver.
+      await controller.loadModel(
+        modelPath: file.path,
+        threads: Platform.numberOfProcessors.clamp(1, 3),
+        contextSize: 1024,
+        gpuLayers: 0,
+      ).timeout(
+        const Duration(minutes: 2),
+        onTimeout: () => throw const OfflineAssetException(
+          'استغرق تحميل النموذج وقتاً أطول من المتوقع. أوقف التطبيقات الأخرى ثم أعد المحاولة.',
+        ),
+      );
+
+      _loaded = await controller.isModelLoaded();
+      if (!_loaded) {
+        throw const OfflineAssetException(
+          'لم يؤكد محرك الذكاء المحلي اكتمال تحميل النموذج. أعد المحاولة أو استخدم وضع الإنترنت.',
+        );
+      }
+    } catch (error) {
+      await _disposeControllerSafely();
+      if (error is OfflineAssetException) rethrow;
+      if (error is PlatformException) {
+        throw OfflineAssetException(
+          'تعذر تشغيل محرك الذكاء المحلي (' +
+              error.code +
+              '). تحقق من توافق الهاتف وذاكرته ثم أعد المحاولة.',
+        );
+      }
+      throw OfflineAssetException('تعذر تحميل النموذج المحلي: ' + error.toString());
     }
   }
 
@@ -1634,68 +1761,151 @@ class OfflineModelService with WidgetsBindingObserver {
     required List<OfflineLibraryHit> references,
     List<Map<String, String>> history = const [],
   }) async* {
-    if (!await isLoaded) {
+    final controller = _controller;
+    if (!await isLoaded || controller == null) {
       throw const OfflineAssetException(
-        'النموذج المحلي غير محمّل في الذاكرة. افتح صفحة المكتبة واضغط تشغيل النموذج.',
+        'النموذج المحلي غير محمّل. افتح صفحة المكتبة واضغط تشغيل النموذج أولاً.',
       );
     }
+    if (_unloading) {
+      throw const OfflineAssetException('النموذج قيد الإيقاف حالياً. انتظر ثم حاول مجدداً.');
+    }
+    if (_generating) {
+      throw const OfflineAssetException('النموذج يعالج سؤالاً آخر بالفعل. انتظر انتهاء الإجابة الحالية.');
+    }
 
-    final context = references.isEmpty
-        ? 'لم يتم العثور على مقاطع من المكتبة المحلية لهذا السؤال.'
-        : references
-            .map((hit) => '[' + hit.citationLabel + ']\n' +
-                hit.text.substring(0, hit.text.length.clamp(0, 1600).toInt()))
-            .join('\n\n---\n\n');
+    _generating = true;
+    _generationFinished = Completer<void>();
+    try {
+      final libraryContext = references.isEmpty
+          ? 'لم يتم العثور على مقاطع من المكتبة المحلية لهذا السؤال.'
+          : references
+              .map((hit) => '[' + hit.citationLabel + ']\n' +
+                  hit.text.substring(0, hit.text.length.clamp(0, 1200).toInt()))
+              .join('\n\n---\n\n');
 
-    final messages = <llama.ChatMessage>[
-      llama.ChatMessage(
-        role: 'system',
-        content: 'أنت مساعد مسلم يعمل محلياً دون اتصال بالإنترنت. '
-            'أجب بالعربية الواضحة وبأسلوب دقيق ومحترم. '
-            'عند ورود مقاطع من المكتبة الشاملة، اعتمد عليها أولاً، '
-            'وانسب كل نقل إلى عنوانه وصفحته كما وردا. '
-            'لا تخترع أحاديث أو آيات أو أسماء كتب أو أرقام صفحات. '
-            'إذا لم تكن المقاطع كافية لإثبات حكم شرعي فصرّح بأن الدليل المحلي غير كافٍ، '
-            'واطلب الرجوع إلى عالم مؤهل. لا تدّع أنك فتوى أو أنك تتصل بالإنترنت.',
-      ),
-      for (final item in history.take(6))
-        if (item['role'] == 'user' || item['role'] == 'assistant')
-          llama.ChatMessage(
-            role: item['role']!,
-            content: item['content'] ?? '',
-          ),
-      llama.ChatMessage(
-        role: 'user',
-        content: 'السؤال:\n' + question + '\n\n'
-            'مقاطع المكتبة الشاملة المحلية:\n' + context + '\n\n'
-            'اكتب إجابة موجزة موثقة بقدر ما تسمح به المقاطع. '
-            'إن لم توجد إحالة صريحة فلا تنسب قولاً إلى مصدر.',
-      ),
-    ];
+      final messages = <llama.ChatMessage>[
+        llama.ChatMessage(
+          role: 'system',
+          content: 'أنت مساعد مسلم يعمل محلياً دون اتصال بالإنترنت. '
+              'أجب بالعربية الواضحة وبأسلوب دقيق ومحترم. '
+              'عند ورود مقاطع من المكتبة الشاملة، اعتمد عليها أولاً، '
+              'وانسب كل نقل إلى عنوانه وصفحته كما وردا. '
+              'لا تخترع أحاديث أو آيات أو أسماء كتب أو أرقام صفحات. '
+              'إذا لم تكن المقاطع كافية لإثبات حكم شرعي فصرّح بأن الدليل المحلي غير كافٍ، '
+              'واطلب الرجوع إلى عالم مؤهل. لا تدّع أنك فتوى أو أنك تتصل بالإنترنت.',
+        ),
+        for (final item in history.take(6))
+          if (item['role'] == 'user' || item['role'] == 'assistant')
+            llama.ChatMessage(
+              role: item['role']!,
+              content: item['content'] ?? '',
+            ),
+        llama.ChatMessage(
+          role: 'user',
+          content: 'السؤال:\n' + question + '\n\n'
+              'مقاطع المكتبة الشاملة المحلية:\n' + libraryContext + '\n\n'
+              'اكتب إجابة موجزة موثقة بقدر ما تسمح به المقاطع. '
+              'إن لم توجد إحالة صريحة فلا تنسب قولاً إلى مصدر.',
+        ),
+      ];
 
-    yield* _controller.generateChat(
-      messages: messages,
-      maxTokens: 512,
-      temperature: 0.35,
-      topP: 0.85,
-      topK: 30,
-      repeatPenalty: 1.12,
-    );
+      await for (final token in controller.generateChat(
+        messages: messages,
+        maxTokens: 384,
+        temperature: 0.35,
+        topP: 0.85,
+        topK: 30,
+        repeatPenalty: 1.12,
+      ).timeout(
+        const Duration(seconds: 45),
+        onTimeout: (sink) {
+          sink.addError(const OfflineAssetException(
+            'لم يصدر النموذج المحلي أي رمز لمدة 45 ثانية. تحقق من ذاكرة الهاتف، ثم أوقف النموذج وأعد تشغيله.',
+          ));
+          sink.close();
+        },
+      )) {
+        yield token;
+      }
+    } on PlatformException catch (error) {
+      throw OfflineAssetException(
+        'أبلغ محرك النموذج المحلي عن خطأ (' +
+            error.code +
+            '). أوقف النموذج وأعد تشغيله. ' +
+            (error.message ?? ''),
+      );
+    } finally {
+      _generating = false;
+      final finished = _generationFinished;
+      _generationFinished = null;
+      if (finished != null && !finished.isCompleted) finished.complete();
+    }
   }
 
-  Future<void> unload() async {
-    if (_loaded) {
-      await _controller.dispose();
-      _controller = llama.LlamaController();
-      _loaded = false;
+  Future<void> unload() {
+    final existing = _unloadFuture;
+    if (existing != null) return existing;
+    final pending = _unloadSafely();
+    _unloadFuture = pending;
+    return pending.whenComplete(() {
+      if (identical(_unloadFuture, pending)) _unloadFuture = null;
+    });
+  }
+
+  Future<void> _unloadSafely() async {
+    if (_unloading) return;
+    _unloading = true;
+    try {
+      final controller = _controller;
+      if (controller == null) {
+        _loaded = false;
+        return;
+      }
+
+      if (_generating) {
+        try {
+          await controller.stop();
+        } catch (_) {
+          // Wait for generation to terminate before freeing native memory.
+        }
+        final finished = _generationFinished;
+        if (finished != null) {
+          try {
+            await finished.future.timeout(const Duration(seconds: 8));
+          } on TimeoutException {
+            throw const OfflineAssetException(
+              'ما زال النموذج ينفذ عملية داخلية. لم يتم تحرير الذاكرة لتجنب انهيار التطبيق.',
+            );
+          }
+        }
+      }
+      if (_generating) {
+        throw const OfflineAssetException(
+          'لم يتوقف التوليد بالكامل. أعد المحاولة بعد انتهاء المهمة الحالية.',
+        );
+      }
+      await _disposeControllerSafely();
+    } finally {
+      _unloading = false;
     }
   }
 
   Future<void> deleteModel() async {
+    final downloader = FileDownloader();
+    final task = await downloader.taskForId(_downloadTaskId);
+    if (task is DownloadTask) {
+      try {
+        await downloader.cancel(task);
+      } catch (_) {
+        // Engine shutdown is still required before deleting the model file.
+      }
+    }
     await unload();
     final file = await _modelFile;
     if (await file.exists()) await file.delete();
-    await FileDownloader().database.deleteRecordWithId(_downloadTaskId);
+    await downloader.database.deleteRecordWithId(_downloadTaskId);
     downloadState.value = const OfflineModelDownloadState();
   }
 }
+
