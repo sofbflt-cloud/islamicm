@@ -564,22 +564,35 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
       );
 
   Widget _offlineNotes(BuildContext context) => Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        child: Theme(
+          data: Theme.of(context).copyWith(
+            dividerColor: Colors.transparent,
+            splashColor: Colors.transparent,
+            highlightColor: Colors.transparent,
+          ),
+          child: ExpansionTile(
+            tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+            childrenPadding: const EdgeInsets.fromLTRB(17, 0, 17, 16),
+            leading: const Icon(Icons.info_outline_rounded, color: Color(0xFF9B9BA2), size: 20),
+            title: const Text(
+              'معلومات حول الاستخدام دون اتصال',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            ),
+            subtitle: const Text(
+              'المساحة، أداء الجهاز، وحدود النموذج المحلي',
+              style: TextStyle(fontSize: 11, color: Color(0xFF9B9BA2)),
+            ),
             children: const [
-              Text('ملاحظات مهمة قبل التثبيت', style: TextStyle(fontWeight: FontWeight.w900)),
-              SizedBox(height: 8),
-              Text('• تأكد من وجود مساحة حرة كافية لحجم ملف المكتبة بعد فك ضغطه، إضافة إلى 1.28GB للنموذج المحلي.', style: TextStyle(height: 1.6, color: Colors.grey)),
-              Text('• تشغيل النموذج يعتمد على ذاكرة الهاتف والمعالج؛ بعض الأجهزة قد تكون بطيئة أو لا تملك ذاكرة كافية لتحميله.', style: TextStyle(height: 1.6, color: Colors.grey)),
-              Text('• لا تُرسل الأسئلة إلى الخادم عند تفعيل الوضع المحلي. وتبقى الملفات المخزنة ضمن مساحة التطبيق الخاصة.', style: TextStyle(height: 1.6, color: Colors.grey)),
-              Text('• أجوبة النموذج المحلي ليست فتوى. راجع النص الأصلي والطبعة والصفحة، واستشر أهل العلم في الأحكام.', style: TextStyle(height: 1.6, color: Colors.grey)),
+              _OfflineNoteLine('وفّر مساحة كافية لتنزيل النموذج وقواعد المكتبة وفك ضغطها.'),
+              _OfflineNoteLine('سرعة التشغيل تعتمد على ذاكرة الهاتف والمعالج المتاحين.'),
+              _OfflineNoteLine('في الوضع المحلي لا تُرسل الأسئلة إلى الخادم.'),
+              _OfflineNoteLine('إجابات النموذج المحلي ليست فتوى؛ راجع المصادر وأهل العلم.'),
             ],
           ),
         ),
       );
 
+  
   Widget _statePill(String label, bool ready) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
@@ -598,3 +611,30 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
         child: Text(text, style: TextStyle(height: 1.6, color: error ? Colors.redAccent : Colors.green, fontWeight: FontWeight.w700)),
       );
 }
+
+class _OfflineNoteLine extends StatelessWidget {
+  const _OfflineNoteLine(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('•  ', style: TextStyle(color: Color(0xFF9B9BA2))),
+            Expanded(
+              child: Text(
+                text,
+                style: const TextStyle(
+                  fontSize: 12,
+                  height: 1.55,
+                  color: Color(0xFFB8B8BD),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+}
+
