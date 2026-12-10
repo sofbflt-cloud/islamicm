@@ -42,6 +42,8 @@ Qaf is a retrieval service, not an OpenAI-compatible chat model. The Worker send
 
 `QafAuth` holds usernames, email addresses, PBKDF2 password hashes and salts, Google subject identifiers, email OTP hashes, login-attempt lockouts, and revocable JWT-backed sessions. Google sign-in uses the immutable Google `sub` claim as the provider identity and links a legacy account only when its email matches Google's verified email. `QafUserData` is routed by authenticated user ID and stores that user's preferences, conversations, messages, citations, and feedback. Images are sent to a configured AI provider for analysis but are not stored as image files in this database.
 
+بيانات المجتمع محفوظة في كائن مشترك مخصص بالاسم `community-global-v1` من فئة `QafUserData`, ويحتوي على المنشورات والتعليقات والإعجابات والمتابعات والمحفوظات والبلاغات. هذا تصميم MVP منخفض الحركة ومركزي؛ عند نمو الاستخدام يجب تقسيم المجتمع إلى shards أو خدمة مستقلة لتجنب جعل كائن واحد عنق زجاجة. المنشورات في هذه المرحلة نصية فقط؛ لا يوجد رفع صور اجتماعية أو رسائل مباشرة أو إشعارات فورية أو لوحة إدارة مراجعة بلاغات.
+
 ## API routes
 
 - `GET /health`
@@ -58,6 +60,16 @@ Qaf is a retrieval service, not an OpenAI-compatible chat model. The Worker send
 - `POST /api/chat`
 - `GET /api/conversations`, `GET|DELETE /api/conversations/:uuid`, `DELETE /api/history`
 - `POST /api/feedback`
+- `GET /api/community/posts` — موجز المنشورات مع ترقيم صفحات، وفلترة حسب الوسم أو الكاتب، واحترام إعداد الخصوصية.
+- `POST /api/community/posts` — إنشاء منشور نصي عام أو للمتابعين أو خاص.
+- `POST /api/community/posts/:uuid/like` — إضافة/إزالة إعجاب.
+- `GET|POST /api/community/posts/:uuid/comments` — قراءة التعليقات وإضافة تعليق أو رد.
+- `POST /api/community/users/:uuid/follow` — متابعة/إلغاء متابعة مستخدم موثق.
+- `GET /api/community/users/:uuid` — الملف العام وأرقام التفاعل.
+- `POST /api/community/posts/:uuid/save` و`GET /api/community/saved` — حفظ المنشورات وعرض المحفوظات.
+- `POST /api/community/posts/:uuid/report` — الإبلاغ عن منشور.
+- `DELETE /api/community/posts/:uuid` — حذف منشور صاحبه فقط.
+- حذف الحساب يزيل منشورات المستخدم وتعليقاته وتفاعلاته ومتابعاته ومحفوظاته وبلاغاته من قاعدة المجتمع.
 
 ## Deployment notes
 
