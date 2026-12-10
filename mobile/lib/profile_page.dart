@@ -295,7 +295,12 @@ class _ProfilePageState extends State<ProfilePage> {
         body: _loading
             ? const Center(child: CircularProgressIndicator())
             : LayoutBuilder(
-                builder: (context, constraints) => ListView(
+                builder: (context, constraints) => Center(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: constraints.maxWidth > 680 ? 680 : constraints.maxWidth,
+                    ),
+                    child: ListView(
                   padding: const EdgeInsets.fromLTRB(18, 18, 18, 32),
                   children: [
                     Center(
@@ -365,6 +370,7 @@ class _ProfilePageState extends State<ProfilePage> {
                             const SizedBox(height: 15),
                             TextField(
                               controller: _displayName,
+                              onChanged: (_) => setState(() {}),
                               maxLength: 48,
                               textCapitalization: TextCapitalization.words,
                               decoration: const InputDecoration(
@@ -458,6 +464,8 @@ class _ProfilePageState extends State<ProfilePage> {
                       ),
                     ),
                   ],
+                    ),
+                  ),
                 ),
               ),
       ),
