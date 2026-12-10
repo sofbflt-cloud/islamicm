@@ -671,13 +671,14 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
       }
 
       final support = await _supportDirectory();
-      staging = Directory(p.join(support.path, 'shamela-staging'));
-      if (await staging.exists()) await staging.delete(recursive: true);
-      await staging.create(recursive: true);
+      final stagingDirectory = Directory(p.join(support.path, 'shamela-staging'));
+      staging = stagingDirectory;
+      if (await stagingDirectory.exists()) await stagingDirectory.delete(recursive: true);
+      await stagingDirectory.create(recursive: true);
 
       await ZipFile.extractToDirectory(
         zipFile: archiveFile,
-        destinationDir: staging,
+        destinationDir: stagingDirectory,
         onExtracting: (entry, progress) {
           downloadState.value = OfflineLibraryDownloadState(
             status: TaskStatus.complete,
@@ -699,8 +700,8 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
         },
       );
 
-      final stagedSpecs = await _scanSqliteFiles(staging);
-      final stagedNarratorCount = await _buildShamelaNarratorIndex(staging);
+      final stagedSpecs = await _scanSqliteFiles(stagingDirectory);
+      final stagedNarratorCount = await _buildShamelaNarratorIndex(stagingDirectory);
       if (stagedSpecs.isEmpty && stagedNarratorCount == 0) {
         throw const OfflineAssetException(
           'فك الضغط اكتمل، لكن لم يتم العثور على قواعد بيانات الشاملة المعروفة. لم نستبدل المكتبة الحالية.',
@@ -711,7 +712,7 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
       installed = installedDirectory;
       final stagedSpecsForInstall = stagedSpecs
           .map((item) => _SqliteTableSpec(
-                databasePath: item.databasePath.replaceFirst(staging.path, installedDirectory.path),
+                databasePath: item.databasePath.replaceFirst(stagingDirectory.path, installedDirectory.path),
                 databaseName: item.databaseName,
                 table: item.table,
                 textColumns: item.textColumns,
@@ -738,7 +739,7 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
       if (hadInstalledLibrary) await installedDirectory.rename(backup.path);
 
       try {
-        await staging.rename(installedDirectory.path);
+        await stagingDirectory.rename(installedDirectory.path);
         replacedInstalled = true;
       } catch (_) {
         if (hadInstalledLibrary && await backup.exists() && !await installedDirectory.exists()) {
@@ -749,7 +750,7 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
 
       final newSpecs = stagedSpecs
         .map((item) => _SqliteTableSpec(
-                databasePath: item.databasePath.replaceFirst(staging.path, installedDirectory.path),
+                databasePath: item.databasePath.replaceFirst(stagingDirectory.path, installedDirectory.path),
                 databaseName: item.databaseName,
                 table: item.table,
                 textColumns: item.textColumns,
@@ -782,11 +783,12 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
       if (staging != null && await staging.exists()) {
         try { await staging.delete(recursive: true); } catch (_) {}
       }
-      if (replacedInstalled && installed != null && await installed.exists()) {
+      final installedDirectory = installed;
+      if (replacedInstalled && installedDirectory != null && await installedDirectory.exists()) {
         try {
-          await installed.delete(recursive: true);
+          await installedDirectory.delete(recursive: true);
           if (backup != null && await backup.exists()) {
-            await backup.rename(installed.path);
+            await backup.rename(installedDirectory.path);
           }
         } catch (_) {
           // Keep the original error visible; the next refresh will expose
