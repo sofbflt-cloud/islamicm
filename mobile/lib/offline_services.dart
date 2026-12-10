@@ -334,6 +334,194 @@ class LocalShamelaLibrary {
     if (await archiveFile.exists()) await archiveFile.delete();
   }
 
+  Future<int> _buildShamelaNarratorIndex(Directory root) async {
+    final sources = <File>[];
+    await for (final entity in root.list(recursive: true, followLinks: false)) {
+      if (entity is File && p.basename(entity.path).toLowerCase() == 's1.db') {
+        if (await _hasSqliteHeader(entity)) sources.add(entity);
+      }
+    }
+    if (sources.isEmpty) return 0;
+
+    final target = File(p.join(root.path, '.muslim-narrators.sqlite'));
+    if (await target.exists()) await target.delete();
+    Database? indexDb;
+    var inserted = 0;
+    try {
+      indexDb = await openDatabase(
+        target.path,
+        version: 1,
+        onCreate: (db, version) async {
+          await db.execute(
+            'CREATE TABLE narrator_records ('
+            'id INTEGER PRIMARY KEY, name TEXT, long_name TEXT, '
+            'death_year TEXT, jarh TEXT, summary TEXT, search_normalized TEXT NOT NULL)',
+          );
+          await db.execute('CREATE INDEX narrator_name_idx ON narrator_records(name)');
+        },
+      );
+
+      for (final sourceFile in sources) {
+        Database? sourceDb;
+        try {
+          sourceDb = await openDatabase(
+            sourceFile.path,
+            readOnly: true,
+            singleInstance: false,
+          );
+          final tables = await sourceDb.rawQuery(
+            "SELECT name FROM sqlite_master WHERE type='table' AND lower(name)='b' LIMIT 1",
+          );
+          if (tables.isEmpty) continue;
+          final columns = await sourceDb.rawQuery('PRAGMA table_info("b")');
+          final columnNames = columns.map((row) => row['name']?.toString() ?? '').toSet();
+          if (!columnNames.containsAll(['i', 's', 'l', 'd', 'a', 'b'])) continue;
+
+          var offset = 0;
+          const pageSize = 300;
+          while (true) {
+            final rows = await sourceDb.rawQuery(
+              'SELECT i, s, l, d, a, b FROM "b" ORDER BY i LIMIT ? OFFSET ?',
+              [pageSize, offset],
+            );
+            if (rows.isEmpty) break;
+            final batch = indexDb.batch();
+            for (final row in rows) {
+              final id = row['i'];
+              final name = decodeShamelaBlob(row['s']).trim();
+              final longName = decodeShamelaBlob(row['l']).trim();
+              final jarh = decodeShamelaBlob(row['a']);
+              final summary = decodeShamelaBlob(row['b']);
+              final death = row['d']?.toString() ?? '';
+              final normalized = _normalize(
+                [name, longName, jarh, summary].join(' '),
+              );
+              if (normalized.isEmpty || id == null) continue;
+              batch.insert(
+                'narrator_records',
+                {
+                  'id': id,
+                  'name': name,
+                  'long_name': longName,
+                  'death_year': death,
+                  'jarh': jarh.length > 12000 ? jarh.substring(0, 12000) : jarh,
+                  'summary': summary.length > 5000 ? summary.substring(0, 5000) : summary,
+                  'search_normalized': normalized.length > 24000
+                      ? normalized.substring(0, 24000)
+                      : normalized,
+                },
+                conflictAlgorithm: ConflictAlgorithm.replace,
+              );
+            }
+            await batch.commit(noResult: true);
+            inserted += rows.length;
+            offset += rows.length;
+            if (rows.length < pageSize) break;
+          }
+        } catch (_) {
+          // A version-specific service database must not prevent other books
+          // and compatible service files from being installed.
+        } finally {
+          await sourceDb?.close();
+        }
+      }
+    } finally {
+      await indexDb?.close();
+    }
+
+    if (inserted == 0 && await target.exists()) await target.delete();
+    return inserted;
+  }
+
+  Future<List<OfflineLibraryHit>> _searchNarrators(
+    String needle,
+    int limit,
+  ) async {
+    final file = await _narratorIndexFile;
+    if (!await file.exists() || limit <= 0) return const [];
+    Database? db;
+    try {
+      db = await openDatabase(file.path, readOnly: true, singleInstance: false);
+      final rows = await db.rawQuery(
+        'SELECT id, name, long_name, death_year, jarh, summary '
+        'FROM narrator_records WHERE search_normalized LIKE ? LIMIT ?',
+        ['%' + needle + '%', limit],
+      );
+      return rows.map((row) {
+        final name = row['name']?.toString().trim();
+        final title = (name == null || name.isEmpty) ? 'راوٍ من الشاملة' : name;
+        final death = row['death_year']?.toString() ?? '';
+        return OfflineLibraryHit(
+          title: 'ترجمة الراوي: ' + title,
+          text: _formatNarratorRecord(row),
+          databaseName: 'بيانات الرواة — S1.db',
+          page: death.isEmpty ? null : 'الوفاة ' + death + هـ,
+        );
+      }).toList();
+    } catch (_) {
+      return const [];
+    } finally {
+      await db?.close();
+    }
+  }
+
+  static String _formatNarratorRecord(Map<String, Object?> row) {
+    final output = StringBuffer();
+    final name = row['name']?.toString().trim() ?? '';
+    final longName = row['long_name']?.toString().trim() ?? '';
+    final death = row['death_year']?.toString() ?? '';
+    if (longName.isNotEmpty && longName != name) output.writeln(longName);
+    if (death.isNotEmpty) output.writeln('سنة الوفاة: ' + death + ' هـ');
+
+    final jarh = row['jarh']?.toString() ?? '';
+    try {
+      final parsed = jsonDecode(jarh);
+      final groups = parsed is Map ? parsed['garh'] : null;
+      if (groups is List) {
+        output.writeln();
+        output.writeln('أقوال أهل العلم في الراوي:');
+        for (final group in groups.whereType<List>()) {
+          if (group.length < 2) continue;
+          final authority = group[0]?.toString() ?? 'نقل';
+          final quotes = group[1];
+          if (quotes is! List) continue;
+          for (final quote in quotes.whereType<List>().take(6)) {
+            if (quote.isEmpty) continue;
+            final statement = quote[0]?.toString().trim() ?? '';
+            final reference = quote.length > 1
+                ? quote[1]?.toString().trim() ?? ''
+                : '';
+            if (statement.isEmpty) continue;
+            output.write('• ' + authority + ': ' + statement);
+            if (reference.isNotEmpty) output.write(' (' + reference + ')');
+            output.writeln();
+          }
+        }
+      }
+    } catch (_) {
+      if (jarh.isNotEmpty) output.writeln(jarh);
+    }
+
+    final summary = row['summary']?.toString() ?? '';
+    try {
+      final parsed = jsonDecode(summary);
+      final details = parsed is Map ? parsed['summary'] : null;
+      if (details is List && details.isNotEmpty) {
+        output.writeln();
+        output.writeln('بيانات مختصرة:');
+        for (final item in details.whereType<List>().take(12)) {
+          if (item.length < 2) continue;
+          output.writeln('• ' + item[0].toString() + ': ' + item[1].toString());
+        }
+      }
+    } catch (_) {
+      if (summary.isNotEmpty) output.writeln(summary);
+    }
+
+    final value = output.toString().trim();
+    return _cleanText(value.isEmpty ? name : value);
+  }
+
   Future<void> deleteLibrary() async {
     final directory = await _libraryDirectory;
     if (await directory.exists()) await directory.delete(recursive: true);
@@ -346,15 +534,37 @@ class LocalShamelaLibrary {
     final needle = _normalize(query);
     if (needle.length < 2) return const [];
 
-    final specs = await _readIndex();
-    if (specs.isEmpty) return const [];
-
+    final safeLimit = limit.clamp(1, 12).toInt();
     final hits = <OfflineLibraryHit>[];
     final seen = <String>{};
-    final safeLimit = limit.clamp(1, 12);
+
+    final narratorHits = await _searchNarrators(
+      needle,
+      safeLimit <= 2 ? 1 : 2,
+    );
+    for (final hit in narratorHits) {
+      hits.add(hit);
+      seen.add(hit.databaseName + '|' + hit.title + '|' + hit.text.hashCode.toString());
+    }
+
+    final specs = await _readIndex();
+    if (specs.isEmpty || hits.length >= safeLimit) return hits;
+
+    final orderedSpecs = specs.toList()
+      ..sort((a, b) {
+        int rank(_SqliteTableSpec spec) {
+          var value = 0;
+          for (final column in spec.textColumns) {
+            final candidate = _columnRank(column);
+            if (candidate > value) value = candidate;
+          }
+          return value;
+        }
+        return rank(b).compareTo(rank(a));
+      });
     final perTableLimit = (safeLimit / 2).ceil();
 
-    for (final spec in specs.take(_maxSearchSpecs)) {
+    for (final spec in orderedSpecs.take(_maxSearchSpecs)) {
       if (hits.length >= safeLimit) break;
       Database? database;
       try {
@@ -369,21 +579,20 @@ class LocalShamelaLibrary {
         if (columns.isEmpty) continue;
         final clauses = columns
             .map((column) => _normalizedSqlColumn(column) + ' LIKE ?');
-        final where = clauses.join(' OR ');
         final parameters = <Object?>[
-          for (var index = 0; index < columns.length; index++) '%$needle%',
+          for (var index = 0; index < columns.length; index++) '%' + needle + '%',
           perTableLimit,
         ];
 
         var rows = await database.rawQuery(
           'SELECT * FROM ' + _quoteIdentifier(spec.table) +
-              ' WHERE (' + where + ') LIMIT ?',
+              ' WHERE (' + clauses.join(' OR ') + ') LIMIT ?',
           parameters,
         );
 
         if (rows.isEmpty) {
           final words = needle
-              .split(RegExp(r'\s+'))
+              .split(' ')
               .where((word) => word.length >= 3)
               .take(3)
               .toList();
@@ -393,7 +602,7 @@ class LocalShamelaLibrary {
             for (final word in words) {
               for (final column in columns) {
                 anyWordClauses.add(_normalizedSqlColumn(column) + ' LIKE ?');
-                anyWordParameters.add('%$word%');
+                anyWordParameters.add('%' + word + '%');
               }
             }
             rows = await database.rawQuery(
