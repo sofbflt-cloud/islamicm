@@ -12,7 +12,7 @@ void main() {
       );
       expect(
         LocalShamelaLibrary.isValidDownloadUrl(
-          'https://example.com/library.zip?token=abc',
+          'https://download123.mediafire.com/abc/library.zip?token=abc',
         ),
         isTrue,
       );
