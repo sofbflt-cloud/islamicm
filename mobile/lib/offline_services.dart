@@ -268,13 +268,13 @@ class LocalShamelaLibrary {
         destinationDir: staging,
         onExtracting: (entry, progress) {
           onExtractProgress?.call(progress);
-          final normalized = entry.name.replaceAll('\\\\', '/').toLowerCase();
+          final normalized = entry.name.toLowerCase();
           final parts = normalized.split('/');
           final isDatabasePath = parts.contains('database');
           final isDatabaseFile = !entry.isDirectory &&
-              RegExp(r'\\.(db|sqlite|sqlite3|s3db)$').hasMatch(normalized);
-          final isLuceneStore = normalized.contains('/store/') ||
-              normalized.startsWith('store/');
+              (normalized.endsWith('.db') || normalized.endsWith('.sqlite') ||
+               normalized.endsWith('.sqlite3') || normalized.endsWith('.s3db'));
+          final isLuceneStore = normalized.contains('/store/') || normalized.startsWith('store/');
           return (isDatabasePath || isDatabaseFile || isLuceneStore)
               ? ZipFileOperation.includeItem
               : ZipFileOperation.skipItem;
@@ -605,7 +605,9 @@ class LocalShamelaLibrary {
     for (final column in columns) {
       final value = row[column];
       if (value == null) continue;
-      final text = value.toString();
+      final text = value is Uint8List || value is List<int>
+          ? decodeShamelaBlob(value)
+          : value.toString();
       if (text.length > best.length) best = text;
     }
     return best;
@@ -632,7 +634,7 @@ class OfflineModelService {
   static const modelFileName = 'qwen3-1.7b-q4_k_m.gguf';
   static const modelSizeLabel = '1.28 GB';
   static const modelUrl =
-      'https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf?download=true';
+      'https://huggingface.co/tensorblock/Qwen_Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf?download=true';
 
   late llama.LlamaController _controller;
   bool _loaded = false;
