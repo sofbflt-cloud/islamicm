@@ -268,6 +268,86 @@ test('Gmail SMTP rejects a malformed app password before opening a connection', 
 });
 
 
+
+test('Google auth configuration is public but exposes only the public OAuth client ID', async () => {
+  const disabled = await request('/api/auth/google/config');
+  assert.equal(disabled.status, 200);
+  assert.deepEqual(await disabled.json(), { ok: true, enabled: false, server_client_id: null });
+
+  const enabled = await request('/api/auth/google/config', {}, {
+    GOOGLE_CLIENT_ID: 'example-web-client.apps.googleusercontent.com'
+  });
+  const body = await enabled.json();
+  assert.equal(body.enabled, true);
+  assert.equal(body.server_client_id, 'example-web-client.apps.googleusercontent.com');
+});
+
+test('Google ID token verification validates the Google signature and audience', async () => {
+  const pair = await webcrypto.subtle.generateKey(
+    {
+      name: 'RSASSA-PKCS1-v1_5',
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: 'SHA-256'
+    },
+    true,
+    ['sign', 'verify']
+  );
+  const jwk = await webcrypto.subtle.exportKey('jwk', pair.publicKey);
+  jwk.kid = 'smoke-test-key';
+  jwk.alg = 'RS256';
+  jwk.use = 'sig';
+
+  const encode = (value) => Buffer.from(typeof value === 'string' ? value : JSON.stringify(value)).toString('base64url');
+  const header = encode({ alg: 'RS256', kid: jwk.kid, typ: 'JWT' });
+  const payload = encode({
+    iss: 'https://accounts.google.com',
+    aud: 'muslim-web-client.apps.googleusercontent.com',
+    sub: 'google-subject-123456',
+    email: 'google-user@example.com',
+    email_verified: true,
+    iat: Math.floor(Date.now() / 1000),
+    exp: Math.floor(Date.now() / 1000) + 3600,
+    name: 'Google User'
+  });
+  const unsigned = header + '.' + payload;
+  const signature = await webcrypto.subtle.sign(
+    { name: 'RSASSA-PKCS1-v1_5' },
+    pair.privateKey,
+    Buffer.from(unsigned)
+  );
+  const token = unsigned + '.' + Buffer.from(signature).toString('base64url');
+
+  const previousFetch = context.fetch;
+  context.fetch = async (url) => {
+    assert.equal(String(url), 'https://www.googleapis.com/oauth2/v3/certs');
+    return new Response(JSON.stringify({ keys: [jwk] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=3600' }
+    });
+  };
+
+  try {
+    const identity = await context.verifyGoogleIdToken(token, 'muslim-web-client.apps.googleusercontent.com');
+    assert.equal(identity.sub, 'google-subject-123456');
+    assert.equal(identity.email, 'google-user@example.com');
+    assert.equal(identity.name, 'Google User');
+
+    await assert.rejects(
+      context.verifyGoogleIdToken(token, 'different-client.apps.googleusercontent.com'),
+      /GOOGLE_TOKEN_INVALID/
+    );
+
+    const tampered = token.slice(0, -1) + (token.endsWith('A') ? 'B' : 'A');
+    await assert.rejects(
+      context.verifyGoogleIdToken(tampered, 'muslim-web-client.apps.googleusercontent.com'),
+      /GOOGLE_TOKEN_INVALID/
+    );
+  } finally {
+    context.fetch = previousFetch;
+  }
+});
+
 test('root endpoint is public and gives a helpful API status response', async () => {
   const response = await request('/');
   assert.equal(response.status, 200);
