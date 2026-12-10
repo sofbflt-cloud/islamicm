@@ -6,7 +6,7 @@
 
 ## Required bindings
 
-- `AI`: Cloudflare Workers AI (fallback model: `@cf/qwen/qwen3.8-27b`, text + vision).
+- `AI`: Cloudflare Workers AI. Fast text fallback: `@cf/zai-org/glm-4.7-flash`; image and deeper fallback: `@cf/qwen/qwen3.8-27b`.
 - `AUTH`: Durable Object namespace → `QafAuth` (SQLite storage).
 - `USER_DATA`: Durable Object namespace → `QafUserData` (SQLite storage).
 
@@ -32,7 +32,7 @@
 ## Optional text variables
 
 - `OPENAI_MODEL` (default `gpt-5.4-mini`).
-- `CLOUDFLARE_AI_MODEL` (default `@cf/qwen/qwen3.8-27b`, supports image input).
+- `CLOUDFLARE_AI_MODEL` (optional override; otherwise the Worker selects `@cf/zai-org/glm-4.7-flash` for normal text and `@cf/qwen/qwen3.8-27b` for images or complex prompts).
 - `QAF_API_BASE_URL` — `https://api.qaf.ai/v1` (the official Qaf API base URL).
 - `QAF_API_MODE` — `search` or `api`; `api` is accepted as a backward-compatible alias for the Qaf search endpoint.
 
@@ -52,6 +52,8 @@ Qaf is a retrieval service, not an OpenAI-compatible chat model. The Worker send
 - `POST /api/auth/register`, `/verify`, `/login`, `/resend`, `/forgot`, `/reset`
 - `POST /api/auth/logout`, `DELETE /api/auth/account`
 - `GET /api/me`, `/api/config`, `/api/sources`
+- `GET /api/diagnostics/ai` — authenticated, runs small connection tests for OpenAI, Qaf, and Workers AI without exposing credentials.
+- `GET /api/diagnostics/ai` — authenticated, runs small connection tests for OpenAI, Qaf, and Workers AI without exposing credentials.
 - `PATCH /api/preferences`
 - `POST /api/chat`
 - `GET /api/conversations`, `GET|DELETE /api/conversations/:uuid`, `DELETE /api/history`

@@ -32,6 +32,8 @@ const context = {
   Array,
   Object,
   Error,
+  AbortController,
+  AbortSignal,
   btoa,
   atob,
   setTimeout,
@@ -56,6 +58,24 @@ test('health route exposes capability counts but never secret values', async () 
   assert.equal(body.email_ready, false);
   assert.equal(body.image_analysis, true);
   assert.equal(JSON.stringify(body).includes('SMTP_APP_PASSWORD'), false);
+});
+
+test('greetings are answered locally without calling AI or web search', async () => {
+  assert.equal(context.isSimpleGreeting('هلا'), true);
+  assert.equal(context.isSimpleGreeting('السلام عليكم'), true);
+  assert.equal(context.shouldUseWebSearch('هلا'), false);
+  const result = await context.generateAnswer({}, [{ role: 'user', content: 'هلا' }], 'تعليمات المساعد', {});
+  assert.equal(result.provider, 'local');
+  assert.match(result.text, /أهلاً|وعليكم السلام/);
+  assert.equal(result.qaf_search_status, 'not_needed');
+  assert.equal(result.timings_ms.total, 0);
+});
+
+test('web search is opt-in and complex questions get deeper reasoning', () => {
+  assert.equal(context.shouldUseWebSearch('هلا'), false);
+  assert.equal(context.shouldUseWebSearch('ابحث عن آخر الأخبار اليوم'), true);
+  assert.equal(context.needsDeeperReasoning('قارن بين الأقوال والأدلة وناقش النتائج بالتفصيل'), true);
+  assert.equal(context.needsDeeperReasoning('ما معنى الإحسان؟'), false);
 });
 
 test('privacy and terms documents are published as HTML', async () => {

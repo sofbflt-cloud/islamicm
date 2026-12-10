@@ -24,12 +24,11 @@ class SettingsPage extends StatelessWidget {
               ]),
               _group(context, 'التخصيص', [
                 _item(context, Icons.tune_rounded, 'تعليمات المساعد وطول الإجابة', 'خصّص أسلوب الرد وطوله', () => Navigator.push(context, MaterialPageRoute(builder: (_) => PreferencesPage(api: api, onThemeChanged: onThemeChanged)))),
-                _item(context, Icons.language_rounded, 'اللغة والمظهر', 'العربية والإنجليزية والفرنسية · فاتح وداكن', () => Navigator.push(context, MaterialPageRoute(builder: (_) => PreferencesPage(api: api, onThemeChanged: onThemeChanged)))),
+                _item(context, Icons.language_rounded, 'لغة الرد', 'العربية والإنجليزية والفرنسية', () => Navigator.push(context, MaterialPageRoute(builder: (_) => PreferencesPage(api: api, onThemeChanged: onThemeChanged)))),
               ]),
-              _group(context, 'التكاملات والذكاء الاصطناعي', [
-                _item(context, Icons.hub_outlined, 'خوادم MCP', 'أضف خوادم MCP موثوقة للقراءة', () => Navigator.push(context, MaterialPageRoute(builder: (_) => McpSettingsPage(api: api)))),
-                _item(context, Icons.key_outlined, 'حالة مفاتيح API', 'إدارة المفاتيح تتم بأمان داخل Cloudflare', () => Navigator.push(context, MaterialPageRoute(builder: (_) => ApiStatusPage(api: api)))),
-                _item(context, Icons.offline_bolt_rounded, 'المكتبة والذكاء المحلي', 'نزّل بيانات الشاملة وشغّل نموذجاً على الجهاز', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OfflineAssetsPage()))),
+              _group(context, 'خدمات التطبيق', [
+                _item(context, Icons.health_and_safety_outlined, 'فحص اتصال الذكاء الاصطناعي', 'اختبار OpenAI ومكتبة قاف وWorkers AI', () => Navigator.push(context, MaterialPageRoute(builder: (_) => ApiStatusPage(api: api)))),
+                _item(context, Icons.offline_bolt_rounded, 'المحتوى دون اتصال', 'إدارة المكتبة المحلية على هذا الجهاز', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OfflineAssetsPage()))),
               ]),
               _group(context, 'المعرفة والمصادر', [
                 _item(context, Icons.menu_book_outlined, 'المصادر الإسلامية', 'المواقع والموسوعات المعتمدة للبحث', () => Navigator.push(context, MaterialPageRoute(builder: (_) => SourcesPage(api: api)))),
@@ -95,7 +94,6 @@ class PreferencesPage extends StatefulWidget {
 class _PreferencesPageState extends State<PreferencesPage> {
   final _instructions = TextEditingController();
   String _language = 'ar';
-  String _theme = 'dark';
   String _length = 'medium';
   bool _haptics = true;
   bool _loading = true;
@@ -111,7 +109,9 @@ class _PreferencesPageState extends State<PreferencesPage> {
       final p = result['preferences'];
       if (p is Map) {
         _instructions.text = p['custom_instructions']?.toString() ?? '';
-        _language = p['language']?.toString() ?? 'ar'; _theme = p['theme']?.toString() ?? 'dark'; _length = p['response_length']?.toString() ?? 'medium'; _haptics = (p['haptics'] ?? 1) == 1 || p['haptics'] == true;
+        _language = p['language']?.toString() ?? 'ar';
+        _length = p['response_length']?.toString() ?? 'medium';
+        _haptics = (p['haptics'] ?? 1) == 1 || p['haptics'] == true;
       }
     } catch (_) {}
     if (mounted) setState(() => _loading = false);
@@ -120,8 +120,7 @@ class _PreferencesPageState extends State<PreferencesPage> {
   Future<void> _save() async {
     setState(() => _saving = true);
     try {
-      await widget.api.updatePreferences({'language': _language, 'theme': _theme, 'response_length': _length, 'custom_instructions': _instructions.text, 'haptics': _haptics});
-      widget.onThemeChanged(_theme);
+      await widget.api.updatePreferences({'language': _language, 'response_length': _length, 'custom_instructions': _instructions.text, 'haptics': _haptics});
       if (mounted) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حفظ التفضيلات.'))); Navigator.pop(context); }
     } catch (error) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString()))); }
     finally { if (mounted) setState(() => _saving = false); }
@@ -131,7 +130,7 @@ class _PreferencesPageState extends State<PreferencesPage> {
   Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(appBar: AppBar(title: const Text('التخصيص'), actions: [IconButton(onPressed: _saving || _loading ? null : _save, icon: const Icon(Icons.check_rounded))]), body: _loading ? const Center(child: CircularProgressIndicator()) : ListView(padding: const EdgeInsets.all(18), children: [
     const Text('تجربة المساعد', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17)), const SizedBox(height: 12),
     _select('لغة الرد', _language, const {'ar': 'العربية', 'en': 'English', 'fr': 'Français'}, (v) => setState(() => _language = v)),
-    const SizedBox(height: 10), _select('المظهر', _theme, const {'dark': 'داكن', 'light': 'فاتح', 'system': 'حسب الجهاز'}, (v) => setState(() => _theme = v)),
+    const SizedBox(height: 10), 
     const SizedBox(height: 10), _select('طول الإجابة', _length, const {'short': 'مختصرة', 'medium': 'متوسطة', 'long': 'مفصلة'}, (v) => setState(() => _length = v)),
     const SizedBox(height: 10), SwitchListTile(title: const Text('الاهتزاز اللمسي'), subtitle: const Text('استخدام الاستجابة اللمسية عندما يدعمها الجهاز.'), value: _haptics, onChanged: (v) => setState(() => _haptics = v)),
     const SizedBox(height: 20), const Text('تعليمات مخصصة', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17)), const SizedBox(height: 8), const Text('اكتب تفضيلاتك في طريقة الشرح، مستوى التفصيل، أو أسلوب ترتيب الإجابة.', style: TextStyle(color: appMuted, fontSize: 12)), const SizedBox(height: 12),
@@ -150,56 +149,94 @@ class ApiStatusPage extends StatefulWidget {
 }
 
 class _ApiStatusPageState extends State<ApiStatusPage> {
-  late Future<Map<String, dynamic>> _future;
-  @override
-  void initState() { super.initState(); _future = widget.api.config(); }
-  void _refresh() => setState(() => _future = widget.api.config());
-  @override
-  Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(appBar: AppBar(title: const Text('حالة خدمات الذكاء الاصطناعي'), actions: [IconButton(onPressed: _refresh, icon: const Icon(Icons.refresh))]), body: FutureBuilder<Map<String, dynamic>>(future: _future, builder: (context, s) {
-    if (s.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
-    if (s.hasError) return Center(child: Text(s.error.toString()));
-    final config = s.data?['config'] is Map ? Map<String, dynamic>.from(s.data!['config']) : <String, dynamic>{};
-    return ListView(padding: const EdgeInsets.all(18), children: [
-      const Text('المفاتيح محفوظة داخل Cloudflare ولا يتم إرسالها إلى الهاتف أو إظهار قيمها هنا.', style: TextStyle(color: appMuted)), const SizedBox(height: 18),
-      _statusCard('OpenAI', '${config['openai_keys_configured'] ?? 0} من 5 مفاتيح مضافة', (config['openai_keys_configured'] ?? 0) > 0, Icons.auto_awesome),
-      _statusCard('مفاتيح مكتبة قاف', '${config['qaf_keys_configured'] ?? 0} من 2 مفاتيح مضافة', (config['qaf_keys_configured'] ?? 0) > 0, Icons.menu_book_outlined),
-      _statusCard('استرجاع المراجع من قاف', config['qaf_endpoint_ready'] == true ? 'البحث في كتب قاف مهيأ' : 'أضف العنوان الرسمي ونمط search', config['qaf_endpoint_ready'] == true, Icons.link),
-      _statusCard('البريد الإلكتروني', config['email_ready'] == true ? 'إرسال رموز التحقق مهيأ' : 'غير مهيأ', config['email_ready'] == true, Icons.email_outlined),
-      _statusCard('محرك توليد الإجابة', config['provider']?.toString() ?? 'غير معروف', config['provider'] == 'cloudflare-ai-fallback', Icons.cloud_outlined),
-      const SizedBox(height: 16), const Text('مكان الإعداد: Cloudflare Dashboard ← Workers & Pages ← qaf-islamic-api ← Settings ← Variables and Secrets. أضف مفاتيح OPENAI_API_KEY_1 إلى OPENAI_API_KEY_5، ومفتاحي QAF_API_KEY_1 وQAF_API_KEY_2. عنوان قاف الرسمي: https://api.qaf.ai/v1، ونمط QAF_API_MODE هو search (وتقبل النسخة api كاسم بديل).', style: TextStyle(height: 1.7, fontSize: 12, color: appMuted)),
-      const SizedBox(height: 12), const Text('لا تضع أي مفتاح في التطبيق أو في مستودع GitHub. يستخدم قاف لاسترجاع مقاطع الكتب والمراجع، بينما يتولى OpenAI أو Cloudflare Workers AI توليد الإجابة. قد تفرض مزودات الخدمة حدوداً أو حصصاً خارج التطبيق.', style: TextStyle(height: 1.7, fontSize: 12, fontWeight: FontWeight.w700)),
-    ]);
-  })));
-  Widget _statusCard(String title, String subtitle, bool ready, IconData icon) => Card(margin: const EdgeInsets.only(bottom: 10), child: ListTile(leading: Icon(icon), title: Text(title, style: const TextStyle(fontWeight: FontWeight.w800)), subtitle: Text(subtitle), trailing: Icon(ready ? Icons.check_circle : Icons.info_outline, color: ready ? Colors.green : Colors.orange)));
-}
+  Map<String, dynamic>? _diagnostics;
+  bool _testing = false;
+  String? _error;
 
-class McpSettingsPage extends StatefulWidget {
-  const McpSettingsPage({super.key, required this.api});
-  final ApiClient api;
-  @override
-  State<McpSettingsPage> createState() => _McpSettingsPageState();
-}
-
-class _McpSettingsPageState extends State<McpSettingsPage> {
-  List<Map<String, dynamic>> _servers = [];
-  bool _loading = true;
-  @override
-  void initState() { super.initState(); _load(); }
-  Future<void> _load() async { try { final me = await widget.api.me(); final prefs = me['preferences']; if (prefs is Map && prefs['mcp_servers'] is List) _servers = (prefs['mcp_servers'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList(); } catch (_) {} if (mounted) setState(() => _loading = false); }
-  Future<void> _save() async { try { await widget.api.updatePreferences({'mcp_servers': _servers}); if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حفظ قائمة MCP.'))); } catch (error) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString()))); } }
-  Future<void> _addServer() async {
-    final label = TextEditingController(); final url = TextEditingController();
-    final result = await showDialog<bool>(context: context, builder: (context) => Directionality(textDirection: TextDirection.rtl, child: AlertDialog(title: const Text('إضافة خادم MCP'), content: Column(mainAxisSize: MainAxisSize.min, children: [TextField(controller: label, decoration: const InputDecoration(labelText: 'اسم الخادم')), const SizedBox(height: 10), TextField(controller: url, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'رابط HTTPS'))]), actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('إضافة'))])));
-    if (result == true) {
-      final uri = Uri.tryParse(url.text.trim());
-      if (uri == null || uri.scheme != 'https' || uri.host.isEmpty || label.text.trim().isEmpty) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('أدخل اسماً ورابط HTTPS صالحاً.'))); return; }
-      if (_servers.length >= 5) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('الحد الحالي خمسة خوادم MCP لكل حساب.'))); return; }
-      setState(() => _servers.add({'label': label.text.trim(), 'url': uri.toString()})); await _save();
+  Future<void> _test() async {
+    if (_testing) return;
+    setState(() { _testing = true; _error = null; });
+    try {
+      final result = await widget.api.aiDiagnostics();
+      final value = result['diagnostics'];
+      if (mounted) {
+        setState(() => _diagnostics = value is Map
+            ? Map<String, dynamic>.from(value)
+            : <String, dynamic>{});
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _testing = false);
     }
-    label.dispose(); url.dispose();
   }
+
   @override
-  Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(appBar: AppBar(title: const Text('خوادم MCP'), actions: [IconButton(onPressed: _addServer, icon: const Icon(Icons.add))]), body: _loading ? const Center(child: CircularProgressIndicator()) : ListView(padding: const EdgeInsets.all(18), children: [const Text('يمكن ربط خوادم MCP بعيدة. تقتصر صلاحية الأدوات في الطلب على الأدوات المصنفة للقراءة، لكن لا تضف إلا خادماً تثق به وتجنب إرسال معلومات حساسة.', style: TextStyle(color: appMuted, height: 1.7)), const SizedBox(height: 15), if (_servers.isEmpty) const Card(child: Padding(padding: EdgeInsets.all(22), child: Center(child: Text('لم تتم إضافة خوادم بعد.')))), ..._servers.asMap().entries.map((entry) => Card(child: ListTile(leading: const Icon(Icons.hub_outlined), title: Text(entry.value['label']?.toString() ?? 'MCP'), subtitle: Text(entry.value['url']?.toString() ?? '', textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis), trailing: IconButton(onPressed: () async { setState(() => _servers.removeAt(entry.key)); await _save(); }, icon: const Icon(Icons.delete_outline, color: Colors.redAccent))))), const SizedBox(height: 16), FilledButton.icon(onPressed: _addServer, icon: const Icon(Icons.add), label: const Text('إضافة خادم'))])));
+  void initState() { super.initState(); _test(); }
+
+  @override
+  Widget build(BuildContext context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          appBar: AppBar(
+            title: const Text('فحص اتصال الذكاء الاصطناعي'),
+            actions: [IconButton(onPressed: _testing ? null : _test, tooltip: 'إعادة الاختبار', icon: const Icon(Icons.refresh_rounded))],
+          ),
+          body: ListView(
+            padding: const EdgeInsets.all(18),
+            children: [
+              const Text('يختبر التطبيق اتصال الخدمات من الخادم مباشرة. لا تُعرض مفاتيح API أو تُرسل إلى الهاتف.', style: TextStyle(color: appMuted, height: 1.7)),
+              const SizedBox(height: 16),
+              if (_testing) const Padding(
+                padding: EdgeInsets.symmetric(vertical: 22),
+                child: Column(children: [
+                  CircularProgressIndicator(color: Colors.white),
+                  SizedBox(height: 12),
+                  Text('جارٍ اختبار الاتصالات…', style: TextStyle(color: appMuted)),
+                ]),
+              ),
+              if (_error != null) _diagnosticCard('نتيجة الاختبار', {'status': 'error', 'message': _error}),
+              if (_diagnostics != null) ...[
+                _diagnosticCard('OpenAI', _diagnostics!['openai']),
+                _diagnosticCard('مكتبة قاف', _diagnostics!['qaf']),
+                _diagnosticCard('Cloudflare Workers AI', _diagnostics!['workers_ai']),
+                const SizedBox(height: 8),
+                const Text('إذا فشل مزوّد، يستمر التطبيق باستخدام مزوّد احتياطي متاح. أرسل تقرير هذه الشاشة للدعم عند الحاجة، ولا ترسل مفاتيح API.', style: TextStyle(color: appMuted, fontSize: 12, height: 1.65)),
+              ],
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: _testing ? null : _test,
+                  icon: const Icon(Icons.wifi_tethering_rounded),
+                  label: Text(_testing ? 'جارٍ الاختبار…' : 'اختبار الاتصالات الآن'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+
+  Widget _diagnosticCard(String title, dynamic raw) {
+    final data = raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
+    final status = data['status']?.toString() ?? 'unknown';
+    final ok = status == 'connected';
+    final seconds = data['latency_ms'] is num ? (data['latency_ms'] as num) / 1000 : null;
+    final detail = data['message']?.toString() ?? data['model']?.toString() ?? 'لم ترد نتيجة واضحة من الخدمة.';
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+        leading: Icon(ok ? Icons.check_circle_rounded : Icons.error_outline_rounded, color: ok ? Colors.white : appMuted, size: 26),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
+        subtitle: Text(
+          '$detail${seconds == null ? '' : '\nزمن الاستجابة: ${seconds.toStringAsFixed(2)} ثانية'}',
+          style: const TextStyle(color: appMuted, height: 1.55, fontSize: 12),
+        ),
+        trailing: Text(ok ? 'متصل' : status == 'not_configured' ? 'غير مهيأ' : 'تعذّر', style: TextStyle(color: ok ? Colors.white : appMuted, fontWeight: FontWeight.w800, fontSize: 11)),
+      ),
+    );
+  }
 }
 
 class SourcesPage extends StatefulWidget {

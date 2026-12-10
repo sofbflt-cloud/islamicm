@@ -12,7 +12,6 @@ class OfflineAssetsPage extends StatefulWidget {
 }
 
 class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
-  final _shamelaUrl = TextEditingController(text: shamelaOfficialDatabaseUrl);
   final _librarySearch = TextEditingController();
   List<OfflineLibraryHit> _libraryHits = [];
   bool _searchBusy = false;
@@ -39,7 +38,6 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
 
   @override
   void dispose() {
-    _shamelaUrl.dispose();
     _librarySearch.dispose();
     super.dispose();
   }
@@ -74,7 +72,7 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
     });
     try {
       await LocalShamelaLibrary.instance.downloadAndInstall(
-        _shamelaUrl.text.trim(),
+        shamelaOfficialDatabaseUrl,
         onDownloadProgress: (value) {
           if (mounted) setState(() => _libraryProgress = value);
         },
@@ -305,39 +303,34 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
                 style: TextStyle(height: 1.65, color: Colors.grey),
               ),
               const SizedBox(height: 13),
-              TextField(
-                controller: _shamelaUrl,
-                keyboardType: TextInputType.url,
-                textDirection: TextDirection.ltr,
-                decoration: const InputDecoration(
-                  labelText: 'رابط ملف بيانات المكتبة',
-                  hintText: 'https://…/shamela-database.zip',
-                  prefixIcon: Icon(Icons.link_rounded),
-                  helperText: 'التنزيل وفك الضغط يجريان داخل التطبيق، دون فتح متصفح خارجي.',
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(15),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surface,
+                  borderRadius: BorderRadius.circular(19),
+                  border: Border.all(color: Theme.of(context).dividerColor),
                 ),
+                child: const Row(children: [
+                  Icon(Icons.verified_rounded, color: Colors.white),
+                  SizedBox(width: 11),
+                  Expanded(child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('مصدر المكتبة الرسمي', style: TextStyle(fontWeight: FontWeight.w800)),
+                      SizedBox(height: 4),
+                      Text('dev.shamela.ws · مضبوط تلقائياً داخل التطبيق', style: TextStyle(color: Colors.grey, fontSize: 11)),
+                    ],
+                  )),
+                  Icon(Icons.lock_outline_rounded, color: Colors.grey, size: 18),
+                ]),
               ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: () => setState(() => _shamelaUrl.text = shamelaOfficialDatabaseUrl),
-                    icon: const Icon(Icons.verified_outlined, size: 17),
-                    label: const Text('البيانات الكاملة الرسمية'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () => setState(() => _shamelaUrl.text = shamelaMediaFireShareUrl),
-                    icon: const Icon(Icons.cloud_download_outlined, size: 17),
-                    label: const Text('رابط MediaFire المرفق'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               const Text(
-                'تنبيه: رابط MediaFire المرسل يشير إلى حزمة برنامج Linux الأساسية؛ تحتوي فهرس الكتب وبيانات الرواة لكنها لا تتضمن وحدها كل نصوص الكتب. رابط البيانات الكاملة الرسمي هو الخيار المناسب لتنزيل محتوى الكتب. يحاول التطبيق حل رابط MediaFire داخلياً ثم يبدأ التنزيل دون مغادرة الشاشة.',
-                style: TextStyle(color: Colors.grey, fontSize: 11, height: 1.55),
+                'يستخدم التطبيق رابط البيانات الرسمي الثابت. لا حاجة لإدخال روابط أو اختيار ملفات من مصادر خارجية.',
+                style: TextStyle(color: Colors.grey, fontSize: 12, height: 1.6),
               ),
+              const SizedBox(height: 10),
               if (_libraryBusy) ...[
                 const SizedBox(height: 13),
                 Text('التنزيل: ' + (_libraryProgress * 100).toStringAsFixed(0) + '%'),
