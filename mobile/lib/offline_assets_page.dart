@@ -15,14 +15,11 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
   final _librarySearch = TextEditingController();
   List<OfflineLibraryHit> _libraryHits = [];
   bool _searchBusy = false;
-  bool _libraryBusy = false;
   bool _modelBusy = false;
   bool _libraryInstalled = false;
   bool _modelDownloaded = false;
   bool _modelLoaded = false;
-  double _libraryProgress = 0;
   double _loadProgress = 0;
-  double _extractProgress = 0;
   String? _message;
   String? _error;
   int _databaseCount = 0;
@@ -32,11 +29,20 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
   @override
   void initState() {
     super.initState();
+    LocalShamelaLibrary.instance.downloadState.addListener(_onLibraryDownloadStateChanged);
     _refresh();
+  }
+
+  void _onLibraryDownloadStateChanged() {
+    final state = LocalShamelaLibrary.instance.downloadState.value;
+    if (state.installed && !_libraryInstalled) {
+      _refresh();
+    }
   }
 
   @override
   void dispose() {
+    LocalShamelaLibrary.instance.downloadState.removeListener(_onLibraryDownloadStateChanged);
     _librarySearch.dispose();
     super.dispose();
   }
@@ -44,6 +50,8 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
   Future<void> _refresh() async {
     final library = LocalShamelaLibrary.instance;
     final model = OfflineModelService.instance;
+    await library.initializeBackgroundDownloads();
+    await library.refreshDownloadState();
     final installed = await library.isInstalled;
     final databases = await library.indexedDatabaseCount;
     final tables = await library.indexedTableCount;
@@ -65,37 +73,20 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
 
   Future<void> _downloadLibrary() async {
     setState(() {
-      _libraryBusy = true;
-      _libraryProgress = 0;
-      _extractProgress = 0;
       _error = null;
-      _message = 'جارٍ تنزيل حزمة بيانات المكتبة داخل التطبيق…';
+      _message = null;
     });
     try {
-      await LocalShamelaLibrary.instance.downloadAndInstall(
-        shamelaOfficialDatabaseUrl,
-        onDownloadProgress: (value) {
-          if (mounted) setState(() => _libraryProgress = value);
-        },
-        onExtractProgress: (value) {
-          if (mounted) {
-            setState(() {
-              _extractProgress = value;
-              _message = 'جارٍ فك ضغط الملفات وفحص قواعد البيانات…';
-            });
-          }
-        },
-      );
-      await _refresh();
+      await LocalShamelaLibrary.instance.downloadAndInstall(shamelaOfficialDatabaseUrl);
       if (mounted) {
-        setState(() {
-          _message = 'تم تثبيت قاعدة البيانات وفهرسة جداولها داخل مساحة التطبيق الخاصة.';
-        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('بدأ تنزيل المكتبة في الخلفية. يمكنك مغادرة الصفحة أو التطبيق.'),
+          ),
+        );
       }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
-    } finally {
-      if (mounted) setState(() => _libraryBusy = false);
     }
   }
 
@@ -282,119 +273,220 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
         ),
       );
 
-  Widget _libraryCard(BuildContext context) => Card(
-        child: Padding(
-          padding: const EdgeInsets.all(17),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(children: [
-                const Icon(Icons.menu_book_rounded, size: 25),
-                const SizedBox(width: 9),
-                const Expanded(child: Text('المكتبة الإسلامية — الشاملة', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900))),
-                _statePill(_libraryInstalled ? 'مثبّتة' : 'غير مثبتة', _libraryInstalled),
-              ]),
-              const SizedBox(height: 9),
-              const Text(
-                'سيُنزل التطبيق ملف ZIP ثم يفك ضغطه ويفحص قواعد البيانات داخل مجلد التطبيق. التنزيل والتثبيت والبحث تتم من هذه الشاشة دون فتح المتصفح.',
-                style: TextStyle(height: 1.65, color: Colors.grey),
-              ),
-              const SizedBox(height: 13),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(15),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.surface,
-                  borderRadius: BorderRadius.circular(19),
-                  border: Border.all(color: Theme.of(context).dividerColor),
-                ),
-                child: const Row(children: [
-                  Icon(Icons.verified_rounded, color: Colors.white),
-                  SizedBox(width: 11),
-                  Expanded(child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _libraryCard(BuildContext context) =>
+      ValueListenableBuilder<OfflineLibraryDownloadState>(
+        valueListenable: LocalShamelaLibrary.instance.downloadState,
+        builder: (context, transfer, _) {
+          final installed = _libraryInstalled || transfer.installed;
+          final busy = transfer.isBusy;
+          final percent = (transfer.progress * 100).round();
+          final statusLabel = transfer.installing
+              ? 'جارٍ التثبيت'
+              : transfer.isWaitingToRetry
+                  ? 'إعادة المحاولة'
+                  : transfer.isActive
+                      ? 'قيد التنزيل'
+                      : installed
+                          ? 'مثبّتة'
+                          : transfer.error != null
+                              ? 'تعذّر التنزيل'
+                              : 'غير مثبتة';
+
+          return Card(
+            child: Padding(
+              padding: const EdgeInsets.all(17),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
                     children: [
-                      Text('مصدر بيانات المكتبة المثبّت', style: TextStyle(fontWeight: FontWeight.w800)),
-                      SizedBox(height: 4),
-                      Text('رابط ثابت داخل هذا الإصدار · لا يمكن تغييره من الحساب', style: TextStyle(color: Colors.grey, fontSize: 11)),
+                      const Icon(Icons.menu_book_rounded, size: 25),
+                      const SizedBox(width: 9),
+                      const Expanded(
+                        child: Text(
+                          'المكتبة الإسلامية — الشاملة',
+                          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      _statePill(statusLabel, installed),
                     ],
-                  )),
-                  Icon(Icons.lock_outline_rounded, color: Colors.grey, size: 18),
-                ]),
-              ),
-              const SizedBox(height: 10),
-              const Text(
-                'يستخدم التطبيق رابط تنزيل مثبتاً في هذا الإصدار. لا يظهر للمستخدم حقل لتغييره، ولا تُستبدل المكتبة الحالية إلا بعد نجاح فحص الملف وقواعد بياناته.',
-                style: TextStyle(color: Colors.grey, fontSize: 12, height: 1.6),
-              ),
-              const SizedBox(height: 10),
-              if (_libraryBusy) ...[
-                const SizedBox(height: 13),
-                Text('التنزيل: ' + (_libraryProgress * 100).toStringAsFixed(0) + '%'),
-                LinearProgressIndicator(value: _libraryProgress),
-                const SizedBox(height: 8),
-                Text('فك الضغط: ' + (_extractProgress * 100).toStringAsFixed(0) + '%'),
-                LinearProgressIndicator(value: _extractProgress),
-              ],
-              const SizedBox(height: 13),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: _libraryBusy ? null : _downloadLibrary,
-                  icon: Icon(_libraryInstalled ? Icons.sync_rounded : Icons.download_rounded),
-                  label: Text(_libraryBusy ? 'جارٍ تثبيت المكتبة…' : (_libraryInstalled ? 'تحديث / إعادة تثبيت المكتبة' : 'تنزيل وتثبيت داخل التطبيق')),
-                ),
-              ),
-              if (_libraryInstalled) ...[
-                const SizedBox(height: 8),
-                Text(
-                  'قواعد SQLite: ' + _databaseCount.toString() +
-                  '  •  جداول مفهرسة: ' + _tableCount.toString() +
-                  '  •  سجلات الرواة: ' + _narratorCount.toString(),
-                  style: const TextStyle(color: Colors.grey, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _librarySearch,
-                  textInputAction: TextInputAction.search,
-                  onSubmitted: (_) => _searchLibrary(),
-                  decoration: InputDecoration(
-                    hintText: 'ابحث داخل كتب الشاملة المثبّتة',
-                    prefixIcon: const Icon(Icons.search_rounded),
-                    suffixIcon: IconButton(
-                      onPressed: _searchBusy ? null : _searchLibrary,
-                      icon: const Icon(Icons.arrow_forward_rounded),
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'نزّل قاعدة الشاملة مرة واحدة لتبحث في الكتب محلياً. يعمل التنزيل في الخلفية ولا يتوقف لمجرد مغادرة هذه الصفحة.',
+                    style: TextStyle(height: 1.7, color: Color(0xFFB8B8BD), fontSize: 14),
+                  ),
+                  const SizedBox(height: 14),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.surface,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: Theme.of(context).dividerColor),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(Icons.verified_rounded, color: Colors.white),
+                        SizedBox(width: 11),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('مصدر بيانات المكتبة المثبّت', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                              SizedBox(height: 4),
+                              Text('مصدر ثابت داخل التطبيق ولا يمكن تغييره من حساب المستخدم.', style: TextStyle(color: Color(0xFF9B9BA2), fontSize: 12)),
+                            ],
+                          ),
+                        ),
+                        Icon(Icons.lock_outline_rounded, color: Color(0xFF9B9BA2), size: 19),
+                      ],
                     ),
                   ),
-                ),
-                if (_searchBusy)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12),
-                    child: LinearProgressIndicator(),
-                  ),
-                ..._libraryHits.map((hit) => ExpansionTile(
-                      tilePadding: EdgeInsets.zero,
-                      title: Text(hit.citationLabel, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-                      subtitle: Text(hit.databaseName, style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                  if (transfer.isActive) ...[
+                    const SizedBox(height: 18),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
-                          child: SelectableText(hit.text, style: const TextStyle(height: 1.7)),
+                        Text(
+                          transfer.isPaused
+                              ? 'التنزيل متوقف مؤقتاً'
+                              : transfer.isWaitingToRetry
+                                  ? 'إعادة المحاولة تلقائياً'
+                                  : 'التنزيل مستمر في الخلفية',
+                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                        ),
+                        Text('$percent%', style: const TextStyle(color: Color(0xFF9B9BA2), fontWeight: FontWeight.w700)),
+                      ],
+                    ),
+                    const SizedBox(height: 9),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(20),
+                      child: LinearProgressIndicator(
+                        value: transfer.progress <= 0 ? null : transfer.progress,
+                        minHeight: 7,
+                        backgroundColor: const Color(0xFF222225),
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'يمكنك الانتقال إلى المحادثة أو الخروج من التطبيق. تُحفظ المهمة ويستعيد التطبيق حالتها عند فتحه مجدداً.',
+                      style: TextStyle(color: Color(0xFF9B9BA2), fontSize: 12, height: 1.55),
+                    ),
+                  ],
+                  if (transfer.installing) ...[
+                    const SizedBox(height: 18),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('فك ضغط المكتبة وفهرستها', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                        Text(
+                          '\${(transfer.extractProgress * 100).round()}%',
+                          style: const TextStyle(color: Color(0xFF9B9BA2), fontWeight: FontWeight.w700),
                         ),
                       ],
-                    )),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: _libraryBusy ? null : _deleteLibrary,
-                    icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
-                    label: const Text('إزالة المكتبة من الجهاز', style: TextStyle(color: Colors.redAccent)),
+                    ),
+                    const SizedBox(height: 9),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(20),
+                      child: LinearProgressIndicator(
+                        value: transfer.extractProgress <= 0 ? null : transfer.extractProgress,
+                        minHeight: 7,
+                        backgroundColor: const Color(0xFF222225),
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
+                  if (transfer.error != null) ...[
+                    const SizedBox(height: 13),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF241719),
+                        borderRadius: BorderRadius.circular(13),
+                        border: Border.all(color: const Color(0xFF503033), width: .7),
+                      ),
+                      child: Text(
+                        transfer.error!,
+                        style: const TextStyle(color: Color(0xFFE7A5A8), fontSize: 12, height: 1.55),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 15),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: busy ? null : _downloadLibrary,
+                      icon: Icon(
+                        busy
+                            ? (transfer.installing ? Icons.folder_open_rounded : Icons.downloading_rounded)
+                            : (installed ? Icons.sync_rounded : Icons.download_rounded),
+                      ),
+                      label: Text(
+                        transfer.installing
+                            ? 'جارٍ تجهيز المكتبة…'
+                            : transfer.isActive
+                                ? 'التنزيل مستمر في الخلفية'
+                                : transfer.error != null
+                                    ? 'إعادة محاولة التنزيل'
+                                    : installed
+                                        ? 'تحديث المكتبة'
+                                        : 'تنزيل المكتبة',
+                      ),
+                    ),
                   ),
-                ),
-              ],
-            ],
-          ),
-        ),
+                  if (installed) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      'قواعد SQLite: $_databaseCount  •  الجداول المفهرسة: $_tableCount  •  سجلات الرواة: $_narratorCount',
+                      style: const TextStyle(color: Color(0xFFB8B8BD), fontWeight: FontWeight.w600, fontSize: 12, height: 1.6),
+                    ),
+                    const SizedBox(height: 13),
+                    TextField(
+                      controller: _librarySearch,
+                      textInputAction: TextInputAction.search,
+                      onSubmitted: (_) => _searchLibrary(),
+                      decoration: InputDecoration(
+                        hintText: 'ابحث داخل كتب الشاملة المثبّتة',
+                        prefixIcon: const Icon(Icons.search_rounded),
+                        suffixIcon: IconButton(
+                          onPressed: _searchBusy ? null : _searchLibrary,
+                          icon: const Icon(Icons.arrow_forward_rounded),
+                        ),
+                      ),
+                    ),
+                    if (_searchBusy)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                        child: LinearProgressIndicator(),
+                      ),
+                    ..._libraryHits.map((hit) => ExpansionTile(
+                          tilePadding: EdgeInsets.zero,
+                          title: Text(hit.citationLabel, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                          subtitle: Text(hit.databaseName, style: const TextStyle(fontSize: 12, color: Color(0xFF9B9BA2))),
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+                              child: SelectableText(hit.text, style: const TextStyle(fontSize: 14, height: 1.75)),
+                            ),
+                          ],
+                        )),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: busy ? null : _deleteLibrary,
+                        icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
+                        label: const Text('إزالة المكتبة من الجهاز', style: TextStyle(color: Colors.redAccent)),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
       );
 
   Widget _modelCard(BuildContext context) => ValueListenableBuilder<OfflineModelDownloadState>(
