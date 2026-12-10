@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:background_downloader/background_downloader.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'api_client.dart';
 import 'chat_page.dart';
@@ -11,8 +12,13 @@ const Color appBlue = Color(0xFFB8D2FF);
 const Color appLine = Color(0xFF30343C);
 final ValueNotifier<ThemeMode> appThemeMode = ValueNotifier(ThemeMode.dark);
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  try {
+    await FileDownloader().start();
+  } catch (_) {
+    // The app remains usable even if background transfer services are unavailable.
+  }
   runApp(const MuslimApp());
 }
 
