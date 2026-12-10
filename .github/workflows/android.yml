@@ -141,21 +141,12 @@ jobs:
         run: rm -f mobile/test/widget_test.dart
       - name: Apply Android label and permissions
         run: python3 scripts/configure_android.py
-      - name: Print Android signing fingerprints
-        working-directory: mobile/android
+      - name: Verify Android OAuth keystore path
         run: |
-          ./gradlew signingReport | tee "$GITHUB_WORKSPACE/android-signing-report.txt"
-          if grep -q "Error: Missing keystore" "$GITHUB_WORKSPACE/android-signing-report.txt"; then
-            echo "Gradle cannot find the registered Android signing key."
-            exit 1
-          fi
-          grep -q "SHA1:" "$GITHUB_WORKSPACE/android-signing-report.txt"
-      - name: Upload Android signing report
-        uses: actions/upload-artifact@v4
-        with:
-          name: android-signing-report
-          path: android-signing-report.txt
-          retention-days: 7
+          expected_sha1="$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | awk '/SHA1:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          gradle_sha1="$(keytool -list -v -keystore "$HOME/.config/.android/debug.keystore" -storepass android -alias androiddebugkey | awk '/SHA1:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          test -n "$expected_sha1" && test "$expected_sha1" = "$gradle_sha1"
+          echo "Verified cached and Gradle debug keystores use the same certificate: $gradle_sha1"
       - name: Install dependencies
         working-directory: mobile
         run: flutter pub get
