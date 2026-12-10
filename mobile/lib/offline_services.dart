@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:background_downloader/background_downloader.dart' hide Database;
+import 'package:flutter/widgets.dart';
 import 'package:flutter_archive/flutter_archive.dart';
 import 'package:llama_flutter_android/llama_flutter_android.dart' as llama;
 import 'package:http/http.dart' as http;
@@ -833,9 +834,33 @@ class LocalShamelaLibrary {
       .trim();
 }
 
+/// A durable view of the on-device model transfer.
+/// The transfer itself is owned by background_downloader, not by a page widget.
+class OfflineModelDownloadState {
+  const OfflineModelDownloadState({
+    this.status,
+    this.progress = 0,
+    this.downloaded = false,
+    this.error,
+  });
+
+  final TaskStatus? status;
+  final double progress;
+  final bool downloaded;
+  final String? error;
+
+  bool get isActive =>
+      status == TaskStatus.enqueued ||
+      status == TaskStatus.running ||
+      status == TaskStatus.waitingToRetry ||
+      status == TaskStatus.paused;
+}
+
 /// On-device GGUF inference using llama.cpp. The model remains inside the
 /// application's private support directory and is never uploaded to Cloudflare.
-class OfflineModelService {
+/// Downloads are enqueued in the native background downloader and tracked
+/// independently of the current Flutter route.
+class OfflineModelService with WidgetsBindingObserver {
   OfflineModelService._() {
     _controller = llama.LlamaController();
   }
@@ -845,13 +870,60 @@ class OfflineModelService {
   static const modelName = 'Qwen3-1.7B-Q4_K_M';
   static const modelFileName = 'qwen3-1.7b-q4_k_m.gguf';
   static const modelSizeLabel = '1.28 GB';
+  // The previous TensorBlock repository no longer contains the Q4_K_M file.
+  // This verified ggml-org repository currently publishes this exact file.
   static const modelUrl =
-      'https://huggingface.co/tensorblock/Qwen_Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf?download=true';
+      'https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf?download=true';
+  static const _downloadTaskId = 'muslim-qwen3-17b-q4km-v2';
 
   late llama.LlamaController _controller;
   bool _loaded = false;
+  Future<void>? _backgroundInitialization;
+  StreamSubscription<TaskUpdate>? _downloadUpdates;
 
-  Stream<double> get loadProgress => _controller.loadProgress;
+  final ValueNotifier<OfflineModelDownloadState> downloadState =
+      ValueNotifier(const OfflineModelDownloadState());
+
+  Future<void> initializeBackgroundDownloads() async {
+    final existing = _backgroundInitialization;
+    if (existing != null) {
+      await existing;
+      return;
+    }
+    final pending = _initializeBackgroundDownloads();
+    _backgroundInitialization = pending;
+    try {
+      await pending;
+    } catch (_) {
+      _backgroundInitialization = null;
+      rethrow;
+    }
+  }
+
+  Future<void> _initializeBackgroundDownloads() async {
+    WidgetsBinding.instance.addObserver(this);
+    // Subscribe before start(): start() restores persisted records and
+    // replays updates that arrived while the app was not in the foreground.
+    _downloadUpdates ??= FileDownloader().updates.listen(
+      _handleDownloadUpdate,
+      onError: (Object error, StackTrace stackTrace) {
+        downloadState.value = OfflineModelDownloadState(
+          error: 'تعذر متابعة حالة التنزيل. افتح الصفحة لتحديث الحالة.',
+        );
+      },
+    );
+    await FileDownloader().start();
+    await FileDownloader().resumeFromBackground();
+    await refreshDownloadState();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(FileDownloader().resumeFromBackground());
+      unawaited(refreshDownloadState());
+    }
+  }
 
   Future<Directory> _modelDirectory() async {
     final support = await getApplicationSupportDirectory();
@@ -863,7 +935,200 @@ class OfflineModelService {
   Future<File> get _modelFile async =>
       File(p.join((await _modelDirectory()).path, modelFileName));
 
-  Future<bool> get isDownloaded async => (await _modelFile).exists();
+  Future<bool> _isValidModelFile(File file) async {
+    try {
+      if (!await file.exists() || await file.length() < 500 * 1024 * 1024) {
+        return false;
+      }
+      final handle = await file.open();
+      try {
+        final magic = ascii.decode(await handle.read(4), allowInvalid: true);
+        return magic == 'GGUF';
+      } finally {
+        await handle.close();
+      }
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> get isDownloaded async => _isValidModelFile(await _modelFile);
+
+  Future<void> refreshDownloadState() async {
+    final file = await _modelFile;
+    if (await _isValidModelFile(file)) {
+      downloadState.value = const OfflineModelDownloadState(
+        status: TaskStatus.complete,
+        progress: 1,
+        downloaded: true,
+      );
+      return;
+    }
+
+    final record = await FileDownloader().database.recordForId(_downloadTaskId);
+    if (record != null) {
+      downloadState.value = OfflineModelDownloadState(
+        status: record.status,
+        progress: record.progress.clamp(0.0, 1.0),
+        error: _statusError(record.status),
+      );
+      return;
+    }
+
+    final activeTask = await FileDownloader().taskForId(_downloadTaskId);
+    if (activeTask != null) {
+      downloadState.value = const OfflineModelDownloadState(
+        status: TaskStatus.enqueued,
+        progress: 0,
+      );
+      return;
+    }
+
+    downloadState.value = const OfflineModelDownloadState();
+  }
+
+  String? _statusError(TaskStatus status, {int? responseStatusCode}) {
+    if (responseStatusCode == 404 || status == TaskStatus.notFound) {
+      return 'لم يعثر الخادم على ملف النموذج. تم تحديث مصدر التنزيل في هذه النسخة؛ اضغط إعادة المحاولة.';
+    }
+    if (status == TaskStatus.failed) {
+      return 'تعذر تنزيل النموذج. تحقق من الإنترنت والمساحة المتاحة ثم أعد المحاولة.';
+    }
+    if (status == TaskStatus.canceled) {
+      return 'تم إلغاء تنزيل النموذج.';
+    }
+    return null;
+  }
+
+  void _handleDownloadUpdate(TaskUpdate update) {
+    if (update.task.taskId != _downloadTaskId) return;
+
+    if (update is TaskProgressUpdate) {
+      downloadState.value = OfflineModelDownloadState(
+        status: TaskStatus.running,
+        progress: update.progress.clamp(0.0, 1.0),
+      );
+      return;
+    }
+
+    if (update is TaskStatusUpdate) {
+      if (update.status == TaskStatus.complete) {
+        unawaited(_verifyCompletedDownload());
+        return;
+      }
+      downloadState.value = OfflineModelDownloadState(
+        status: update.status,
+        progress: downloadState.value.progress,
+        error: _statusError(
+          update.status,
+          responseStatusCode: update.responseStatusCode,
+        ) ?? (update.status == TaskStatus.failed
+            ? update.exception?.toString()
+            : null),
+      );
+    }
+  }
+
+  Future<void> _verifyCompletedDownload() async {
+    final file = await _modelFile;
+    if (await _isValidModelFile(file)) {
+      downloadState.value = const OfflineModelDownloadState(
+        status: TaskStatus.complete,
+        progress: 1,
+        downloaded: true,
+      );
+      return;
+    }
+    if (await file.exists()) await file.delete();
+    downloadState.value = const OfflineModelDownloadState(
+      status: TaskStatus.failed,
+      error: 'اكتمل اتصال التنزيل لكن الملف لا يحتوي نموذج GGUF صالحاً. أعد المحاولة.',
+    );
+  }
+
+  /// Starts or reconnects to a persistent native download and returns as soon
+  /// as it is enqueued. The transfer continues when the user leaves this page.
+  Future<void> download() async {
+    await initializeBackgroundDownloads();
+
+    final file = await _modelFile;
+    if (await _isValidModelFile(file)) {
+      downloadState.value = const OfflineModelDownloadState(
+        status: TaskStatus.complete,
+        progress: 1,
+        downloaded: true,
+      );
+      return;
+    }
+
+    final downloader = FileDownloader();
+    final record = await downloader.database.recordForId(_downloadTaskId);
+    if (record != null && (
+      record.status == TaskStatus.enqueued ||
+      record.status == TaskStatus.running ||
+      record.status == TaskStatus.waitingToRetry ||
+      record.status == TaskStatus.paused
+    )) {
+      downloadState.value = OfflineModelDownloadState(
+        status: record.status,
+        progress: record.progress.clamp(0.0, 1.0),
+      );
+      if (record.status == TaskStatus.paused) {
+        final task = await downloader.taskForId(_downloadTaskId);
+        if (task is DownloadTask) await downloader.resume(task);
+      }
+      return;
+    }
+
+    // A terminal record (including the old 404/notFound result) must not
+    // block a fresh attempt with the corrected source URL.
+    if (record != null) {
+      await downloader.database.deleteRecordWithId(_downloadTaskId);
+    }
+    if (await file.exists()) await file.delete();
+
+    final task = DownloadTask(
+      taskId: _downloadTaskId,
+      url: modelUrl,
+      headers: const {
+        'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Safari/537.36',
+        'Accept': 'application/octet-stream',
+      },
+      filename: modelFileName,
+      baseDirectory: BaseDirectory.applicationSupport,
+      directory: 'muslim/models',
+      updates: Updates.statusAndProgress,
+      allowPause: true,
+      retries: 8,
+      displayName: 'تنزيل نموذج مسلم المحلي',
+      metaData: 'muslim-qwen3-17b-q4km-v2',
+    );
+
+    final queued = await downloader.enqueue(task);
+    if (!queued) {
+      final latest = await downloader.database.recordForId(_downloadTaskId);
+      if (latest != null && (
+        latest.status == TaskStatus.enqueued ||
+        latest.status == TaskStatus.running ||
+        latest.status == TaskStatus.waitingToRetry ||
+        latest.status == TaskStatus.paused
+      )) {
+        downloadState.value = OfflineModelDownloadState(
+          status: latest.status,
+          progress: latest.progress.clamp(0.0, 1.0),
+        );
+        return;
+      }
+      throw const OfflineAssetException(
+        'لم يبدأ تنزيل النموذج في الخلفية. تحقق من الاتصال ثم أعد المحاولة.',
+      );
+    }
+
+    downloadState.value = const OfflineModelDownloadState(
+      status: TaskStatus.enqueued,
+      progress: 0,
+    );
+  }
 
   Future<bool> get isLoaded async {
     try {
@@ -874,54 +1139,6 @@ class OfflineModelService {
     return _loaded;
   }
 
-  Future<void> download({
-    void Function(double progress)? onProgress,
-  }) async {
-    final directory = await _modelDirectory();
-    final task = DownloadTask(
-      url: modelUrl,
-      filename: modelFileName,
-      baseDirectory: BaseDirectory.applicationSupport,
-      directory: 'muslim/models',
-      updates: Updates.statusAndProgress,
-      allowPause: true,
-      retries: 5,
-      displayName: 'تنزيل نموذج مسلم المحلي',
-      metaData: 'qwen3-1.7b-gguf',
-    );
-
-    final result = await FileDownloader().download(
-      task,
-      onProgress: (progress) => onProgress?.call(progress),
-    );
-    if (result.status != TaskStatus.complete) {
-      throw OfflineAssetException(
-        'لم يكتمل تنزيل النموذج (' + result.status.name + '). تحقق من الاتصال والمساحة المتاحة ثم أعد المحاولة.',
-      );
-    }
-
-    final file = File(p.join(directory.path, modelFileName));
-    if (!await file.exists() || await file.length() < 500 * 1024 * 1024) {
-      throw const OfflineAssetException(
-        'ملف النموذج أصغر من الحجم المتوقع، أعد تنزيله.',
-      );
-    }
-
-    RandomAccessFile? handle;
-    try {
-      handle = await file.open();
-      final magic = ascii.decode(await handle.read(4), allowInvalid: true);
-      if (magic != 'GGUF') {
-        await file.delete();
-        throw const OfflineAssetException(
-          'الملف الذي نُزّل ليس نموذج GGUF صالحاً.',
-        );
-      }
-    } finally {
-      await handle?.close();
-    }
-  }
-
   Future<void> load() async {
     if (!Platform.isAndroid) {
       throw const OfflineAssetException(
@@ -930,8 +1147,8 @@ class OfflineModelService {
     }
 
     final file = await _modelFile;
-    if (!await file.exists()) {
-      throw const OfflineAssetException('نزّل النموذج المحلي أولاً.');
+    if (!await _isValidModelFile(file)) {
+      throw const OfflineAssetException('نزّل النموذج المحلي أولاً أو أعد تنزيل الملف غير المكتمل.');
     }
     if (await isLoaded) return;
 
@@ -1017,5 +1234,7 @@ class OfflineModelService {
     await unload();
     final file = await _modelFile;
     if (await file.exists()) await file.delete();
+    await FileDownloader().database.deleteRecordWithId(_downloadTaskId);
+    downloadState.value = const OfflineModelDownloadState();
   }
 }
