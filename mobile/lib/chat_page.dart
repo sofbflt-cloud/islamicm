@@ -355,8 +355,8 @@ class _ChatPageState extends State<ChatPage> {
     Navigator.push(context, MaterialPageRoute(builder: (_) => const OfflineAssetsPage()));
   }
 
-  Future<void> _openProfile() async {
-    Navigator.pop(context);
+  Future<void> _openProfile({bool closeDrawer = false}) async {
+    if (closeDrawer) Navigator.pop(context);
     await Navigator.push(
       context,
       MaterialPageRoute(
@@ -401,7 +401,7 @@ class _ChatPageState extends State<ChatPage> {
             title: Row(mainAxisSize: MainAxisSize.min, children: [const MuslimMark(size: 30), const SizedBox(width: 9), const Text('مسلم')]),
             actions: [
               IconButton(
-                onPressed: _openProfile,
+                onPressed: () => _openProfile(),
                 tooltip: 'الملف الشخصي',
                 icon: ProfileAvatar(
                   encodedImage: _profilePreferences?['profile_avatar_data']?.toString(),
@@ -831,7 +831,11 @@ class _ChatPageState extends State<ChatPage> {
           ),
           Padding(padding: const EdgeInsets.symmetric(horizontal: 13), child: FilledButton.icon(onPressed: _newChat, icon: const Icon(Icons.add), label: const Text('محادثة جديدة'), style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)))),
           const SizedBox(height: 12),
-          ListTile(leading: const Icon(Icons.person_outline), title: const Text('الملف الشخصي'), onTap: _openProfile),
+          ListTile(
+            leading: const Icon(Icons.person_outline),
+            title: const Text('الملف الشخصي'),
+            onTap: () => _openProfile(closeDrawer: true),
+          ),
           ListTile(leading: const Icon(Icons.card_giftcard_outlined), title: const Text('بطاقة دعوة صديق'), onTap: _openInvite),
           ListTile(leading: const Icon(Icons.tune_rounded), title: const Text('الإعدادات والتخصيص'), onTap: _openSettings),
           SwitchListTile(
