@@ -7,7 +7,7 @@ import { webcrypto } from 'node:crypto';
 const sourcePath = new URL('../src.js', import.meta.url);
 let source = await readFile(sourcePath, 'utf8');
 source = source.replace("import { DurableObject } from 'cloudflare:workers';", `class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }`);
-source = source.replace("import { connect } from 'cloudflare:sockets';", `function connect() { throw new Error('SMTP is not part of this smoke test'); }`);
+source = source.replace("import { connect } from 'cloudflare:sockets';", `function connect(...args) { if (typeof globalThis.__testSocketConnect !== 'function') throw new Error('SMTP is not part of this smoke test'); return globalThis.__testSocketConnect(...args); }`);
 source = source.replace('export class QafAuth', 'class QafAuth').replace('export class QafUserData', 'class QafUserData').replace('export default {', 'const __worker = {');
 
 const context = {
@@ -216,8 +216,8 @@ test('Gmail SMTP accepts a grouped Google App Password and normalizes sender whi
     '221 2.0.0 Closing connection\r\n'
   ];
   const chunks = replies.map((value) => new TextEncoder().encode(value));
-  const previousConnect = context.connect;
-  context.connect = () => ({
+  const previousConnect = context.__testSocketConnect;
+  context.__testSocketConnect = () => ({
     opened: Promise.resolve(),
     readable: { getReader: () => ({
       read: async () => chunks.length ? { value: chunks.shift(), done: false } : { value: undefined, done: true },
@@ -243,14 +243,14 @@ test('Gmail SMTP accepts a grouped Google App Password and normalizes sender whi
     assert.match(writes[7], /From: Muslim <tester@gmail.com>/);
     assert.match(writes[7], /To: recipient@example.com/);
   } finally {
-    context.connect = previousConnect;
+    context.__testSocketConnect = previousConnect;
   }
 });
 
 test('Gmail SMTP rejects a malformed app password before opening a connection', async () => {
   let connected = false;
-  const previousConnect = context.connect;
-  context.connect = () => { connected = true; throw new Error('unexpected connection'); };
+  const previousConnect = context.__testSocketConnect;
+  context.__testSocketConnect = () => { connected = true; throw new Error('unexpected connection'); };
   try {
     await assert.rejects(
       context.sendSmtpEmail(
