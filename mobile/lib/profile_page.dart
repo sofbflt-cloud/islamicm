@@ -309,7 +309,7 @@ class _ProfilePageState extends State<ProfilePage> {
     final email = _user?['email']?.toString() ?? '';
 
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: Directionality.of(context),
       child: Scaffold(
         appBar: AppBar(title: const Text('الملف الشخصي')),
         body: _loading
