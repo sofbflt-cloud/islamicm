@@ -355,9 +355,12 @@ class LocalShamelaLibrary with WidgetsBindingObserver {
     if (installed && !_installing) {
       final record = await FileDownloader().database.recordForId(_libraryTaskId);
       downloadState.value = OfflineLibraryDownloadState(
-        status: record?.status == TaskStatus.complete ? TaskStatus.complete : null,
+        status: record?.status,
         progress: record?.progress ?? 0,
         installed: true,
+        error: record == null || record.status == TaskStatus.complete
+            ? null
+            : _libraryStatusError(record.status),
       );
       return;
     }
