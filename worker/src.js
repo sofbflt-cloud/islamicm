@@ -1307,9 +1307,11 @@ export class QafUserData extends DurableObject {
     const recent = this.ctx.storage.sql.exec('SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY created_at DESC LIMIT 14', id).toArray().reverse();
     const lengthText = { short: 'مختصرة', medium: 'متوسطة', long: 'مفصلة' }[prefs.response_length] || 'متوسطة';
     const qafSearchReady = getQafKeys(this.env).length > 0 && Boolean(qafEndpoint(this.env));
+    const quranMcpSearchReady = Boolean(quranMcpApiUrl(this.env));
     const openAiWebSearchReady = getOpenAiKeys(this.env).length > 0;
     const searchAvailability = [
       qafSearchReady ? 'يتوفر استرجاع مباشر لنصوص الكتب الإسلامية من مكتبة قاف؛ استخدمه عند ملاءمته وأظهر روابط المقاطع.' : '',
+      quranMcpSearchReady ? 'يتوفر بحث في القرآن والحديث عبر Quran MCP؛ استخدم النتائج المناسبة وأظهر مراجع الآيات والأحاديث عندما تكون أرقامها متاحة.' : '',
       openAiWebSearchReady ? 'يتوفر بحث ويب عبر OpenAI؛ استخدمه للمعلومات الحديثة والمصادر الرسمية عند الحاجة.' : ''
     ].filter(Boolean).join(' ')
       || 'لا تتوفر حالياً خدمة بحث أو استرجاع خارجي؛ لا تدّع أنك بحثت، ولا تخترع روابط أو مراجع أو أرقام أحاديث. صرّح بحدود المعلومات المتاحة.';
@@ -1339,6 +1341,7 @@ export class QafUserData extends DurableObject {
       model: answer.model,
       provider: answer.provider,
       qaf_search_status: answer.qaf_search_status,
+      quran_mcp_search_status: answer.quran_mcp_search_status,
       timings_ms: answer.timings_ms
     };
   }
