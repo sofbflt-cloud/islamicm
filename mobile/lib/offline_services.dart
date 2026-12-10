@@ -856,6 +856,7 @@ class OfflineModelDownloadState {
       status == TaskStatus.paused;
 
   bool get isPaused => status == TaskStatus.paused;
+  bool get isWaitingToRetry => status == TaskStatus.waitingToRetry;
 }
 
 /// On-device GGUF inference using llama.cpp. The model remains inside the
