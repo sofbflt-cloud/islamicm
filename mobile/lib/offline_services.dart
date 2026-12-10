@@ -1681,10 +1681,10 @@ class OfflineModelService with WidgetsBindingObserver {
   llama.LlamaController _controllerOrCreate() =>
       _controller ??= llama.LlamaController();
 
-  Future<void> load() {
+  Future<void> load({void Function(double progress)? onProgress}) {
     final existing = _loadFuture;
     if (existing != null) return existing;
-    final pending = _loadSafely();
+    final pending = _loadSafely(onProgress: onProgress);
     _loadFuture = pending;
     return pending.whenComplete(() {
       if (identical(_loadFuture, pending)) _loadFuture = null;
@@ -1708,7 +1708,7 @@ class OfflineModelService with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _loadSafely() async {
+  Future<void> _loadSafely({void Function(double progress)? onProgress}) async {
     if (_unloading) {
       throw const OfflineAssetException('النموذج قيد الإيقاف. انتظر لحظة ثم حاول مجدداً.');
     }
@@ -1734,8 +1734,15 @@ class OfflineModelService with WidgetsBindingObserver {
       );
     }
 
+    StreamSubscription<double>? progressSubscription;
     try {
       final controller = _controllerOrCreate();
+      if (onProgress != null) {
+        progressSubscription = controller.loadProgress.listen(
+          onProgress,
+          onError: (_) {},
+        );
+      }
       // Use a conservative CPU configuration until GPU behavior is validated
       // on this target handset and its driver.
       // Do not wrap native model loading in Future.timeout: timing out a
@@ -1755,6 +1762,7 @@ class OfflineModelService with WidgetsBindingObserver {
         );
       }
     } catch (error) {
+      await progressSubscription?.cancel();
       await _disposeControllerSafely();
       if (error is OfflineAssetException) rethrow;
       if (error is PlatformException) {
@@ -1765,6 +1773,8 @@ class OfflineModelService with WidgetsBindingObserver {
         );
       }
       throw OfflineAssetException('تعذر تحميل النموذج المحلي: ' + error.toString());
+    } finally {
+      await progressSubscription?.cancel();
     }
   }
 
