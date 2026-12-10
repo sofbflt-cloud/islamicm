@@ -64,3 +64,18 @@ Qaf is a retrieval service, not an OpenAI-compatible chat model. The Worker send
 The worker was deployed using the Cloudflare account connection. Re-deployment must preserve the existing Durable Object namespaces/classes and `secret_text` bindings. Do not add a new D1 database: the account was already at its D1 database quota, and existing databases belong to other projects. For the deployment API, keep the current class names `QafAuth` and `QafUserData` and the existing migration tag `v1`.
 
 Never commit `.dev.vars`, credentials, API keys, OTP codes, or session tokens.
+
+## تكامل Quran MCP (قرآن وحديث وتفسير وتلاوة)
+
+يستطيع Worker الآن تنفيذ استرجاع إضافي من خادم Quran MCP عبر REST endpoint المتوافق مع مصدر المشروع:
+
+- عنوان افتراضي: `https://quran-mcp-server.corpimco.workers.dev`
+- متغير اختياري: `QURAN_MCP_URL` (عنوان HTTPS للجذر فقط، دون مسار أو بيانات دخول).
+- نقطة الاستدعاء: `POST /api/call`.
+- أدوات الاسترجاع المستخدمة تلقائياً في الأسئلة الإسلامية: `search_quran` و`search_hadith` (Bukhari وMuslim).
+- تُضاف روابط الآيات بصيغة Quran.com وروابط الأحاديث بصيغة Sunnah.com فقط عند وجود أرقام/معرفات صالحة في نتيجة البحث.
+- تُعرض حالة الاسترجاع في `quran_mcp_search_status` ووقت الاستدعاء في `timings_ms.quran_mcp`.
+- لا يُعتبر فشل MCP سبباً لإيقاف المحادثة؛ يستمر النظام باستخدام Qaf أو مزود النموذج المتاح.
+- نتائج البحث قرائن أولية وليست فتوى، ولا تُستنتج درجة الحديث ما لم يذكر مصدر تخريج موثوق الدرجة صراحة.
+
+يمكن تعطيل هذا المصدر بتعيين `QURAN_MCP_URL` إلى نص فارغ في إعدادات Worker. لا تضع عنواناً يقدمه مستخدم التطبيق في هذا المتغير؛ إنه إعداد تشغيل إداري فقط.
