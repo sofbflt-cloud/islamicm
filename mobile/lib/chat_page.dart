@@ -36,6 +36,7 @@ class ChatPage extends StatefulWidget {
 
 class _ChatPageState extends State<ChatPage> {
   final _text = TextEditingController();
+  final _inputFocus = FocusNode();
   final _scroll = ScrollController();
   final _imagePicker = ImagePicker();
   final _speech = stt.SpeechToText();
@@ -63,6 +64,7 @@ class _ChatPageState extends State<ChatPage> {
   @override
   void dispose() {
     _text.dispose();
+    _inputFocus.dispose();
     _scroll.dispose();
     _tts.stop();
     super.dispose();
@@ -357,8 +359,11 @@ class _ChatPageState extends State<ChatPage> {
         child: Scaffold(
           appBar: AppBar(
             leading: Builder(builder: (context) => IconButton(onPressed: () => Scaffold.of(context).openDrawer(), icon: const Icon(Icons.menu_rounded))),
-            title: Row(mainAxisSize: MainAxisSize.min, children: [const MuslimMark(size: 34), const SizedBox(width: 9), const Text('مسلم | م')]),
-            actions: [IconButton(onPressed: _openProfile, icon: const Icon(Icons.account_circle_outlined), tooltip: 'الملف الشخصي')],
+            title: Row(mainAxisSize: MainAxisSize.min, children: [const MuslimMark(size: 30), const SizedBox(width: 9), const Text('مسلم')]),
+            actions: [
+              IconButton(onPressed: _openProfile, icon: const Icon(Icons.account_circle_outlined), tooltip: 'الملف الشخصي'),
+              IconButton(onPressed: _newChat, icon: const Icon(Icons.add_circle_outline_rounded), tooltip: 'محادثة جديدة'),
+            ],
           ),
           drawer: _buildDrawer(),
           body: Column(children: [
@@ -369,60 +374,160 @@ class _ChatPageState extends State<ChatPage> {
         ),
       );
 
-  Widget _buildWelcome() => ListView(padding: const EdgeInsets.fromLTRB(20, 40, 20, 28), children: [
-    const SizedBox(height: 26),
-    Center(child: Column(children: [const MuslimMark(size: 82), const SizedBox(height: 19), Text('كيف أساعدك اليوم؟', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w900)), const SizedBox(height: 7), const Text('اسأل، تعلّم، وابحث مع الاستدلال بالمصادر.', style: TextStyle(color: appMuted))])),
-    const SizedBox(height: 38),
-    const Text('ابدأ بسؤال', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15)), const SizedBox(height: 12),
-    _suggestion('ما معنى آية الكرسي وما فضلها؟', Icons.menu_book_outlined),
-    _suggestion('كيف أتحقق من صحة حديث؟', Icons.verified_outlined),
-    _suggestion('لخّص لي أحكام صلاة المسافر مع المصادر.', Icons.mosque_outlined),
-    _suggestion('ابحث عن أقوال العلماء في بر الوالدين.', Icons.search_rounded),
-    const SizedBox(height: 25),
-    Card(child: Padding(padding: const EdgeInsets.all(17), child: Row(children: [const Icon(Icons.fact_check_outlined, size: 25), const SizedBox(width: 13), const Expanded(child: Text('في المسائل الشرعية، نعرض المراجع ونميّز بين النص والنقل والاجتهاد.'))]))),
-  ]);
+  Widget _buildWelcome() => ListView(
+        padding: const EdgeInsets.fromLTRB(22, 52, 22, 26),
+        children: [
+          const SizedBox(height: 34),
+          Center(
+            child: Column(
+              children: [
+                const MuslimMark(size: 74),
+                const SizedBox(height: 22),
+                Text(
+                  'مسلم',
+                  style: Theme.of(context).textTheme.displaySmall?.copyWith(
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -1.2,
+                      ),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'معرفة أوضح، ومصادر موثوقة.',
+                  style: TextStyle(color: appMuted, fontSize: 14, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 30),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 12),
+                  decoration: BoxDecoration(
+                    color: appPanel,
+                    borderRadius: BorderRadius.circular(30),
+                    border: Border.all(color: appLine),
+                  ),
+                  child: const Text(
+                    'كيف أساعدك اليوم؟',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 42),
+          const Padding(
+            padding: EdgeInsets.only(right: 3, bottom: 12),
+            child: Text('جرّب أن تسأل', style: TextStyle(color: appMuted, fontWeight: FontWeight.w800, fontSize: 12)),
+          ),
+          _suggestion('ما معنى آية الكرسي وما فضلها؟', Icons.menu_book_outlined),
+          _suggestion('تحقق من صحة حديث: إنما الأعمال بالنيات.', Icons.verified_outlined),
+          _suggestion('لخّص أحكام صلاة المسافر مع المصادر.', Icons.mosque_outlined),
+        ],
+      );
 
   Widget _suggestion(String text, IconData icon) => Padding(padding: const EdgeInsets.only(bottom: 10), child: Material(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(17), child: InkWell(borderRadius: BorderRadius.circular(17), onTap: () { _text.text = text; _send(); }, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 16), child: Row(children: [Icon(icon, color: Theme.of(context).colorScheme.primary), const SizedBox(width: 13), Expanded(child: Text(text, style: const TextStyle(fontWeight: FontWeight.w700))), const Icon(Icons.arrow_back, size: 17, color: appMuted)])))));
 
   Widget _buildMessages() => ListView.builder(
         controller: _scroll,
-        padding: const EdgeInsets.fromLTRB(15, 18, 15, 18),
+        padding: const EdgeInsets.fromLTRB(16, 18, 16, 22),
         itemCount: _messages.length,
         itemBuilder: (context, index) {
           final item = _messages[index];
           final isUser = item.role == 'user';
-          return Align(
-            alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
-            child: Container(
-              constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * .91),
-              margin: const EdgeInsets.only(bottom: 16),
-              padding: const EdgeInsets.fromLTRB(15, 13, 15, 12),
-              decoration: BoxDecoration(
-                color: isUser ? Theme.of(context).colorScheme.primary.withOpacity(.14) : Theme.of(context).colorScheme.surface,
-                borderRadius: BorderRadius.only(topLeft: const Radius.circular(21), topRight: const Radius.circular(21), bottomLeft: Radius.circular(isUser ? 6 : 21), bottomRight: Radius.circular(isUser ? 21 : 6)),
-                border: Border.all(color: Theme.of(context).dividerColor.withOpacity(.6)),
+          return TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: 1),
+            duration: const Duration(milliseconds: 380),
+            curve: Curves.easeOutCubic,
+            builder: (context, progress, child) => Opacity(
+              opacity: progress,
+              child: Transform.translate(
+                offset: Offset(0, 13 * (1 - progress)),
+                child: child,
               ),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(mainAxisSize: MainAxisSize.min, children: [Icon(isUser ? Icons.person_outline : Icons.auto_awesome, size: 16, color: appMuted), const SizedBox(width: 7), Text(isUser ? 'أنت' : 'مسلم | م', style: const TextStyle(color: appMuted, fontWeight: FontWeight.w800, fontSize: 12))]),
-                const SizedBox(height: 9),
-                if (item.pending) const Row(mainAxisSize: MainAxisSize.min, children: [SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)), SizedBox(width: 10), Text('أبحث وأجهّز الإجابة…', style: TextStyle(color: appMuted))])
-                else if (isUser) Text(item.content, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, height: 1.6))
-                else MarkdownBody(
-                  data: item.content,
-                  selectable: true,
-                  onTapLink: (text, href, title) { if (href != null) launchUrl(Uri.parse(href), mode: LaunchMode.externalApplication); },
-                  styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-                    p: const TextStyle(fontSize: 15, height: 1.85, fontWeight: FontWeight.w500),
-                    h1: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900),
-                    h2: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900),
-                    h3: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
-                    listBullet: const TextStyle(fontWeight: FontWeight.w800),
-                  ),
+            ),
+            child: Align(
+              alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+              child: Container(
+                constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * .92),
+                margin: const EdgeInsets.only(bottom: 14),
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                decoration: BoxDecoration(
+                  color: isUser ? appPanel2 : appPanel,
+                  borderRadius: BorderRadius.circular(23),
+                  border: Border.all(color: appLine.withOpacity(.9)),
                 ),
-                if (item.attachmentName != null) Padding(padding: const EdgeInsets.only(top: 9), child: Row(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.image_outlined, size: 16, color: appMuted), const SizedBox(width: 6), Text(item.attachmentName!, style: const TextStyle(color: appMuted, fontSize: 12))])),
-                if (!isUser && item.sources.isNotEmpty) _buildSources(item.sources),
-                if (!isUser && !item.pending) Row(children: [IconButton(tooltip: 'استمع للإجابة', visualDensity: VisualDensity.compact, onPressed: () => _speak(item.content), icon: const Icon(Icons.volume_up_outlined, size: 19)), IconButton(tooltip: 'نسخ الإجابة', visualDensity: VisualDensity.compact, onPressed: () => SharePlus.instance.share(ShareParams(text: item.content, subject: 'إجابة من مسلم | م')), icon: const Icon(Icons.ios_share_rounded, size: 18))]),
-              ]),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(isUser ? Icons.person_outline_rounded : Icons.auto_awesome_rounded, size: 16, color: appMuted),
+                        const SizedBox(width: 7),
+                        Text(
+                          isUser ? 'أنت' : 'مسلم',
+                          style: const TextStyle(color: appMuted, fontWeight: FontWeight.w800, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 9),
+                    if (item.pending)
+                      const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          TypingIndicator(),
+                          SizedBox(width: 11),
+                          Text('أفكر في سؤالك…', style: TextStyle(color: appMuted, fontWeight: FontWeight.w600)),
+                        ],
+                      )
+                    else if (isUser)
+                      Text(item.content, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, height: 1.65))
+                    else
+                      MarkdownBody(
+                        data: item.content,
+                        selectable: true,
+                        onTapLink: (text, href, title) {
+                          if (href != null) launchUrl(Uri.parse(href), mode: LaunchMode.externalApplication);
+                        },
+                        styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+                          p: const TextStyle(fontSize: 15, height: 1.85, fontWeight: FontWeight.w500, color: Colors.white),
+                          h1: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Colors.white),
+                          h2: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: Colors.white),
+                          h3: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Colors.white),
+                          listBullet: const TextStyle(fontWeight: FontWeight.w800, color: Colors.white),
+                          code: const TextStyle(color: Colors.white, backgroundColor: appPanel2),
+                        ),
+                      ),
+                    if (item.attachmentName != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 9),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.image_outlined, size: 16, color: appMuted),
+                            const SizedBox(width: 6),
+                            Text(item.attachmentName!, style: const TextStyle(color: appMuted, fontSize: 12)),
+                          ],
+                        ),
+                      ),
+                    if (!isUser && item.sources.isNotEmpty) _buildSources(item.sources),
+                    if (!isUser && !item.pending)
+                      Row(
+                        children: [
+                          IconButton(
+                            tooltip: 'استمع للإجابة',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => _speak(item.content),
+                            icon: const Icon(Icons.volume_up_outlined, size: 19),
+                          ),
+                          IconButton(
+                            tooltip: 'نسخ الإجابة',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => SharePlus.instance.share(ShareParams(text: item.content, subject: 'إجابة من مسلم')),
+                            icon: const Icon(Icons.copy_rounded, size: 18),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
             ),
           );
         },
@@ -434,60 +539,148 @@ class _ChatPageState extends State<ChatPage> {
     return InkWell(onTap: () { if (href.isNotEmpty) { final uri = Uri.tryParse(href); if (uri != null && uri.hasScheme) launchUrl(uri, mode: LaunchMode.externalApplication); } }, child: Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(children: [const Icon(Icons.open_in_new, size: 14, color: appMuted), const SizedBox(width: 8), Expanded(child: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 12, fontWeight: FontWeight.w700)))])));
   })])));
 
-  Widget _buildComposer() => Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 7),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Padding(
-            padding: const EdgeInsets.only(bottom: 7, left: 4, right: 4),
-            child: Row(
-              children: [
-                ChoiceChip(
-                  avatar: const Icon(Icons.cloud_outlined, size: 17),
-                  label: const Text('مع الإنترنت'),
-                  selected: !_localMode,
-                  onSelected: _busy ? null : (_) => setState(() => _localMode = false),
-                ),
-                const SizedBox(width: 8),
-                ChoiceChip(
-                  avatar: const Icon(Icons.offline_bolt_outlined, size: 17),
-                  label: const Text('دون اتصال'),
-                  selected: _localMode,
-                  onSelected: _busy ? null : (_) => setState(() => _localMode = true),
-                ),
-                const Spacer(),
-                if (_localMode)
-                  IconButton(
-                    tooltip: 'إدارة المكتبة والنموذج المحلي',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: _showOfflineAssets,
-                    icon: const Icon(Icons.settings_outlined, size: 19),
-                  ),
-              ],
-            ),
-          ),
-          if (_localMode)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 7),
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: Text(
-                  'النموذج المحلي نصّي ولا يحلل الصور؛ المراجع تعتمد على بيانات الشاملة المثبّتة.',
-                  style: TextStyle(color: appMuted, fontSize: 10),
-                ),
+  Widget _quickAction(String title, IconData icon, String prompt) => Padding(
+        padding: const EdgeInsetsDirectional.only(end: 8),
+        child: Material(
+          color: appPanel,
+          borderRadius: BorderRadius.circular(28),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(28),
+            onTap: _busy
+                ? null
+                : () {
+                    _text.text = prompt;
+                    _text.selection = TextSelection.collapsed(offset: prompt.length);
+                    _inputFocus.requestFocus();
+                  },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 17, color: Colors.white),
+                  const SizedBox(width: 8),
+                  Text(title, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                ],
               ),
             ),
-          if (_attachment != null) Container(margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(9), decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(16)), child: Row(children: [ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.file(File(_attachment!.path), width: 54, height: 54, fit: BoxFit.cover)), const SizedBox(width: 10), Expanded(child: Text(_attachment!.name, maxLines: 1, overflow: TextOverflow.ellipsis)), IconButton(onPressed: () => setState(() => _attachment = null), icon: const Icon(Icons.close))])),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
-            decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(24), border: Border.all(color: Theme.of(context).dividerColor.withOpacity(.8)), boxShadow: [BoxShadow(color: Colors.black.withOpacity(.05), blurRadius: 14, offset: const Offset(0, 5))]),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-              IconButton(onPressed: _localMode ? () => _toast('تحليل الصور متاح في وضع «مع الإنترنت» فقط.') : _showAttachmentOptions, tooltip: 'إرفاق صورة', icon: const Icon(Icons.add_circle_outline_rounded)),
-              Expanded(child: TextField(controller: _text, minLines: 1, maxLines: 6, textInputAction: TextInputAction.newline, onChanged: (_) => setState(() {}), decoration: const InputDecoration(hintText: 'اسأل مسلم…', filled: false, contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 11), border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none))),
-              IconButton(onPressed: _busy ? null : _toggleVoice, tooltip: _listening ? 'إيقاف التسجيل' : 'إدخال صوتي', icon: Icon(_listening ? Icons.mic : Icons.mic_none_rounded, color: _listening ? Colors.redAccent : null)),
-              Container(width: 42, height: 42, decoration: BoxDecoration(color: Theme.of(context).colorScheme.primary, borderRadius: BorderRadius.circular(15)), child: IconButton(onPressed: _busy ? null : _send, icon: Icon(_busy ? Icons.hourglass_top_rounded : Icons.arrow_upward_rounded, color: Theme.of(context).brightness == Brightness.dark ? appBlack : Colors.white))),
-            ]),
           ),
-        ]),
+        ),
+      );
+
+  Widget _buildComposer() => Padding(
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 9),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              height: 44,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  _quickAction(
+                    'اشرح آية',
+                    Icons.menu_book_rounded,
+                    'اشرح لي الآية التالية مع ذكر السورة والآية والمراجع الموثوقة: ',
+                  ),
+                  _quickAction(
+                    'تحقق من الحديث',
+                    Icons.verified_outlined,
+                    'تحقق من صحة الحديث التالي، واذكر التخريج وأقوال أهل العلم والمصادر: ',
+                  ),
+                  _quickAction(
+                    'سؤال فقهي',
+                    Icons.balance_rounded,
+                    'بيّن حكم المسألة التالية مع ذكر أقوال أهل العلم وأدلتهم باختصار: ',
+                  ),
+                ],
+              ),
+            ),
+            if (_attachment != null)
+              Container(
+                margin: const EdgeInsets.only(top: 8, bottom: 8),
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(color: appPanel, borderRadius: BorderRadius.circular(17), border: Border.all(color: appLine)),
+                child: Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(11),
+                      child: Image.file(File(_attachment!.path), width: 54, height: 54, fit: BoxFit.cover),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(_attachment!.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                    IconButton(onPressed: () => setState(() => _attachment = null), icon: const Icon(Icons.close_rounded)),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 9),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOut,
+              padding: const EdgeInsetsDirectional.fromSTEB(8, 7, 8, 7),
+              decoration: BoxDecoration(
+                color: appPanel,
+                borderRadius: BorderRadius.circular(32),
+                border: Border.all(color: _text.text.isNotEmpty ? Colors.white38 : appLine, width: 1),
+                boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 18, offset: Offset(0, 6))],
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  IconButton(
+                    onPressed: _showAttachmentOptions,
+                    tooltip: 'إرفاق صورة',
+                    icon: const Icon(Icons.add_rounded, color: Colors.white, size: 25),
+                  ),
+                  Expanded(
+                    child: TextField(
+                      controller: _text,
+                      focusNode: _inputFocus,
+                      minLines: 1,
+                      maxLines: 6,
+                      textInputAction: TextInputAction.newline,
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(
+                        hintText: 'اسأل مسلم…',
+                        filled: false,
+                        contentPadding: EdgeInsets.symmetric(horizontal: 7, vertical: 12),
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: _busy ? null : _toggleVoice,
+                    tooltip: _listening ? 'إيقاف التسجيل' : 'إدخال صوتي',
+                    icon: Icon(_listening ? Icons.mic_rounded : Icons.mic_none_rounded, color: _listening ? Colors.white : appMuted),
+                  ),
+                  AnimatedScale(
+                    scale: _busy ? .92 : 1,
+                    duration: const Duration(milliseconds: 180),
+                    child: Container(
+                      width: 43,
+                      height: 43,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(23),
+                      ),
+                      child: IconButton(
+                        onPressed: _busy ? null : _send,
+                        tooltip: 'إرسال',
+                        icon: Icon(
+                          _busy ? Icons.hourglass_top_rounded : Icons.arrow_upward_rounded,
+                          color: appBlack,
+                          size: 21,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       );
 
   Widget _buildDrawer() => Drawer(
@@ -509,6 +702,59 @@ class _ChatPageState extends State<ChatPage> {
           const Divider(height: 1),
           Padding(padding: const EdgeInsets.all(16), child: Text(_user?['username']?.toString() ?? 'حساب مسلم', style: const TextStyle(fontWeight: FontWeight.w800))),
         ])),
+      );
+}
+
+
+class TypingIndicator extends StatefulWidget {
+  const TypingIndicator({super.key});
+
+  @override
+  State<TypingIndicator> createState() => _TypingIndicatorState();
+}
+
+class _TypingIndicatorState extends State<TypingIndicator>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 820),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: 39,
+        height: 20,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: List.generate(3, (index) {
+            final begin = index * .18;
+            final end = (begin + .62).clamp(0.0, 1.0);
+            return AnimatedBuilder(
+              animation: _controller,
+              builder: (context, child) {
+                final value = CurvedAnimation(
+                  parent: _controller,
+                  curve: Interval(begin, end, curve: Curves.easeInOut),
+                ).value;
+                return Container(
+                  width: 6,
+                  height: 6 + (value * 5),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(.45 + value * .55),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                );
+              },
+            );
+          }),
+        ),
       );
 }
 
