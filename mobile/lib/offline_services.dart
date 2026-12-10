@@ -288,9 +288,11 @@ class LocalShamelaLibrary {
     }
 
     final stagedSpecs = await _scanSqliteFiles(staging);
-    if (stagedSpecs.isEmpty) {
+    final stagedNarratorCount = await _buildShamelaNarratorIndex(staging);
+    if (stagedSpecs.isEmpty && stagedNarratorCount == 0) {
+      if (await staging.exists()) await staging.delete(recursive: true);
       throw const OfflineAssetException(
-        'اكتمل فك ضغط الأرشيف، لكن لم يُعثر على جداول SQLite قابلة للبحث. لم أستبدل المكتبة الحالية. أرسل ملف الأرشيف أو قائمة محتوياته حتى نضيف محولاً لتنسيقه الحقيقي.',
+        'فك الضغط اكتمل، لكن لم أجد قواعد بيانات الشاملة المعروفة. لم أستبدل النسخة الحالية. استخدم مجلد البيانات الكامل من موقع الشاملة أو ملف ZIP يحتوي على مجلد database.',
       );
     }
 
@@ -326,6 +328,7 @@ class LocalShamelaLibrary {
         'schemaVersion': 1,
         'createdAt': DateTime.now().toUtc().toIso8601String(),
         'tables': newSpecs.map((item) => item.toJson()).toList(),
+        'narratorEntries': stagedNarratorCount,
       }),
       flush: true,
     );
