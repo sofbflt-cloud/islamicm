@@ -130,13 +130,15 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
   Future<void> _downloadModel() async {
     setState(() {
       _error = null;
-      _message = 'سيبدأ التنزيل في الخلفية. يمكنك مغادرة هذه الشاشة أو الرجوع إلى المحادثة؛ سيبقى التقدم محفوظاً.';
+      _message = null;
     });
     try {
       await OfflineModelService.instance.download();
       await _refresh();
       if (mounted) {
-        setState(() => _message = 'بدأ تنزيل النموذج في الخلفية. ستظهر نسبة التقدم هنا عند العودة.');
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('بدأ تنزيل النموذج في الخلفية. يمكنك متابعة المحادثة.')),
+        );
       }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
@@ -467,7 +469,11 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
-                          transfer.isPaused ? 'متوقف مؤقتاً وسيستأنف تلقائياً' : 'التنزيل مستمر في الخلفية',
+                          transfer.isPaused
+                              ? 'متوقف مؤقتاً وسيستأنف تلقائياً'
+                              : waitingRetry
+                                  ? 'إعادة المحاولة تلقائياً بعد استراحة قصيرة'
+                                  : 'التنزيل مستمر في الخلفية',
                           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                         ),
                         Text(
