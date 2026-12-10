@@ -106,6 +106,18 @@ class ApiClient {
     return data;
   }
 
+  Future<Map<String, dynamic>> googleAuthConfig() => request('/api/auth/google/config');
+
+  Future<Map<String, dynamic>> googleLogin(String idToken, {String inviteCode = ''}) async {
+    final data = await request('/api/auth/google', method: 'POST', body: {
+      'id_token': idToken,
+      'invite_code': inviteCode,
+    });
+    final value = data['token'];
+    if (value is String) await saveToken(value);
+    return data;
+  }
+
   Future<Map<String, dynamic>> me() => request('/api/me', auth: true);
   Future<Map<String, dynamic>> config() => request('/api/config', auth: true);
   Future<Map<String, dynamic>> sources() => request('/api/sources', auth: true);
