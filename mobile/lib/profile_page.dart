@@ -190,15 +190,35 @@ class _ProfilePageState extends State<ProfilePage> {
     }
     setState(() => _saving = true);
     try {
-      await widget.api.updatePreferences({
+      final update = await widget.api.updatePreferences({
         'profile_display_name': displayName,
         'profile_avatar_data': _avatarData,
       });
+      final returned = update['preferences'];
+      if (returned is! Map ||
+          returned['profile_display_name']?.toString() != displayName ||
+          returned['profile_avatar_data']?.toString() != _avatarData) {
+        throw const ApiException('لم يؤكد الخادم حفظ جميع بيانات الملف الشخصي. احتفظنا بتعديلاتك على الشاشة؛ حاول الحفظ مرة أخرى.');
+      }
+
+      final confirmation = await widget.api.me();
+      final saved = confirmation['preferences'];
+      if (saved is! Map ||
+          saved['profile_display_name']?.toString() != displayName ||
+          saved['profile_avatar_data']?.toString() != _avatarData) {
+        throw const ApiException('لم تظهر التعديلات عند إعادة قراءة الحساب. لم نعرض الحفظ على أنه مكتمل.');
+      }
+
       if (mounted) {
+        setState(() {
+          final user = confirmation['user'];
+          _user = user is Map ? Map<String, dynamic>.from(user) : _user;
+          _displayName.text = displayName;
+          _avatarData = saved['profile_avatar_data']?.toString() ?? '';
+        });
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('تم حفظ تخصيص الملف الشخصي.')),
+          const SnackBar(content: Text('تم حفظ الاسم والصورة والتحقق منهما على الخادم.')),
         );
-        await _load();
       }
     } catch (error) {
       if (mounted) {
