@@ -172,9 +172,9 @@ class LocalShamelaLibrary {
         .replaceAll('&#x2F;', '/')
         .replaceAll(r'\/', '/');
     final patterns = <RegExp>[
-      RegExp('id=["' + "'" + ']downloadButton["' + "'" + r'][^>]*href=["' + "'" + r']([^"' + "'" + r']+)["' + "'" + r']', caseSensitive: false),
-      RegExp(r'href=["' + "'" + r'](https?://download[^"' + "'" + r']*mediafire\.com/[^"' + "'" + r']+)["' + "'" + r']', caseSensitive: false),
-      RegExp(r'data-download-url=["' + "'" + r']([^"' + "'" + r']+)["' + "'" + r']', caseSensitive: false),
+      RegExp(r"""id=["']downloadButton["'][^>]*href=["']([^"']+)["']""", caseSensitive: false),
+      RegExp(r"""href=["'](https?://download[^"']*mediafire\.com/[^"']+)["']""", caseSensitive: false),
+      RegExp(r"""data-download-url=["']([^"']+)["']""", caseSensitive: false),
     ];
     String? candidate;
     for (final pattern in patterns) {
