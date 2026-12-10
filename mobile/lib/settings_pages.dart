@@ -15,7 +15,7 @@ class SettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: Directionality.of(context),
         child: Scaffold(
           appBar: AppBar(title: const Text('الإعدادات')),
           body: ListView(
@@ -111,8 +111,25 @@ class _PreferencesPageState extends State<PreferencesPage> {
   Future<void> _save() async {
     setState(() => _saving = true);
     try {
-      await widget.api.updatePreferences({'language': _language, 'response_length': _length, 'custom_instructions': _instructions.text, 'haptics': _haptics});
-      if (mounted) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حفظ التفضيلات.'))); Navigator.pop(context); }
+      final updated = await widget.api.updatePreferences({
+        'language': _language,
+        'response_length': _length,
+        'custom_instructions': _instructions.text,
+        'haptics': _haptics,
+      });
+      final saved = updated['preferences'];
+      if (saved is! Map ||
+          saved['language']?.toString() != _language ||
+          saved['response_length']?.toString() != _length) {
+        throw const ApiException('لم يؤكد الخادم حفظ جميع التفضيلات.');
+      }
+      appLocale.value = Locale(_language);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تم حفظ التفضيلات والتحقق منها.')),
+        );
+        Navigator.pop(context);
+      }
     } catch (error) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString()))); }
     finally { if (mounted) setState(() => _saving = false); }
   }
