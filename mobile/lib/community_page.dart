@@ -204,7 +204,6 @@ class _CommunityPageState extends State<CommunityPage> {
   Future<void> _follow(Map<String, dynamic> post) async {
     final id = post['author_id']?.toString() ?? '';
     if (id.isEmpty || id == _myId) return;
-    final old = post['following_author'] == true;
     try {
       final value = await widget.api.toggleCommunityFollow(id);
       if (!mounted) return;
