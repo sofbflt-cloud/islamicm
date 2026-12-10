@@ -390,7 +390,7 @@ class _LoginPageState extends State<LoginPage> {
 
   @override
   Widget build(BuildContext context) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: Directionality.of(context),
         child: Scaffold(
           body: SafeArea(
             child: Center(
@@ -524,7 +524,7 @@ class _RegisterPageState extends State<RegisterPage> {
 
   @override
   Widget build(BuildContext context) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: Directionality.of(context),
         child: Scaffold(
           appBar: AppBar(
             title: const Text('إنشاء حساب'),
@@ -617,7 +617,7 @@ class _VerifyPageState extends State<VerifyPage> {
 
   @override
   Widget build(BuildContext context) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: Directionality.of(context),
         child: Scaffold(
           appBar: AppBar(title: const Text('تأكيد البريد')),
           body: Center(child: SingleChildScrollView(padding: const EdgeInsets.all(24), child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 420), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -667,7 +667,7 @@ class _ForgotPageState extends State<ForgotPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(appBar: AppBar(title: const Text('استعادة كلمة المرور')), body: ListView(padding: const EdgeInsets.all(22), children: [
+  Widget build(BuildContext context) => Directionality(textDirection: Directionality.of(context), child: Scaffold(appBar: AppBar(title: const Text('استعادة كلمة المرور')), body: ListView(padding: const EdgeInsets.all(22), children: [
     const SizedBox(height: 20), const Icon(Icons.lock_reset_outlined, size: 64), const SizedBox(height: 24),
     const Text('استعادة الحساب', textAlign: TextAlign.center, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
     const SizedBox(height: 20), TextField(controller: _email, textDirection: TextDirection.ltr, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'البريد الإلكتروني')),
@@ -721,7 +721,7 @@ class LegalWebFallbackPage extends StatelessWidget {
   final Uri url;
   final String title;
   @override
-  Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(appBar: AppBar(title: Text(title)), body: Center(child: Padding(padding: const EdgeInsets.all(24), child: Column(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.privacy_tip_outlined, size: 54), const SizedBox(height: 14), const Text('افتح الصفحة القانونية من متصفحك لعرض النص الكامل.', textAlign: TextAlign.center), const SizedBox(height: 16), SelectableText(url.toString(), textAlign: TextAlign.center), const SizedBox(height: 10), FilledButton.icon(onPressed: () async { await launchExternal(url); }, icon: const Icon(Icons.open_in_new), label: const Text('فتح الصفحة'))])))));
+  Widget build(BuildContext context) => Directionality(textDirection: Directionality.of(context), child: Scaffold(appBar: AppBar(title: Text(title)), body: Center(child: Padding(padding: const EdgeInsets.all(24), child: Column(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.privacy_tip_outlined, size: 54), const SizedBox(height: 14), const Text('افتح الصفحة القانونية من متصفحك لعرض النص الكامل.', textAlign: TextAlign.center), const SizedBox(height: 16), SelectableText(url.toString(), textAlign: TextAlign.center), const SizedBox(height: 10), FilledButton.icon(onPressed: () async { await launchExternal(url); }, icon: const Icon(Icons.open_in_new), label: const Text('فتح الصفحة'))])))));
 }
 
 Future<void> launchExternal(Uri uri) async {
