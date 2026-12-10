@@ -32,6 +32,7 @@ jobs:
       - name: Preserve existing auth data namespace
         run: python3 release/patches/preserve_existing_auth_namespace.py worker/src.js
       - name: Publish regular source directories to GitHub
+        if: github.event_name != 'pull_request'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
