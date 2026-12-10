@@ -84,6 +84,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Print Android debug certificate fingerprint
+        run: keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | tee "$GITHUB_WORKSPACE/android-signing-fingerprint.txt"
+      - name: Upload Android debug fingerprint
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-signing-fingerprint
+          path: android-signing-fingerprint.txt
+          retention-days: 7
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
