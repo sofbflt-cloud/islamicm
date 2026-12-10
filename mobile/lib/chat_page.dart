@@ -11,6 +11,7 @@ import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api_client.dart';
+import 'community_page.dart';
 import 'invite_page.dart';
 import 'offline_assets_page.dart';
 import 'offline_services.dart';
@@ -372,6 +373,14 @@ class _ChatPageState extends State<ChatPage> {
   void _openInvite() {
     Navigator.pop(context);
     Navigator.push(context, MaterialPageRoute(builder: (_) => InvitePage(api: widget.api)));
+  }
+
+  void _openCommunity() {
+    Navigator.pop(context);
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => CommunityPage(api: widget.api)),
+    );
   }
 
   Future<void> _confirmLogout() async {
@@ -838,6 +847,12 @@ class _ChatPageState extends State<ChatPage> {
             leading: const Icon(Icons.person_outline),
             title: const Text('الملف الشخصي'),
             onTap: () => _openProfile(closeDrawer: true),
+          ),
+          ListTile(
+            leading: const Icon(Icons.groups_2_outlined),
+            title: const Text('المجتمع الإسلامي'),
+            subtitle: const Text('منشورات ومتابعة وتفاعل'),
+            onTap: _openCommunity,
           ),
           ListTile(leading: const Icon(Icons.card_giftcard_outlined), title: const Text('بطاقة دعوة صديق'), onTap: _openInvite),
           ListTile(leading: const Icon(Icons.tune_rounded), title: const Text('الإعدادات والتخصيص'), onTap: _openSettings),

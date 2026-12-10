@@ -42,6 +42,8 @@ Qaf is a retrieval service, not an OpenAI-compatible chat model. The Worker send
 
 `QafAuth` holds usernames, email addresses, PBKDF2 password hashes and salts, Google subject identifiers, email OTP hashes, login-attempt lockouts, and revocable JWT-backed sessions. Google sign-in uses the immutable Google `sub` claim as the provider identity and links a legacy account only when its email matches Google's verified email. `QafUserData` is routed by authenticated user ID and stores that user's preferences, conversations, messages, citations, and feedback. Images are sent to a configured AI provider for analysis but are not stored as image files in this database.
 
+بيانات المجتمع محفوظة في كائن مشترك مخصص بالاسم `community-global-v1` من فئة `QafUserData`, ويحتوي على المنشورات والتعليقات والإعجابات والمتابعات والمحفوظات والبلاغات. هذا تصميم MVP منخفض الحركة ومركزي؛ عند نمو الاستخدام يجب تقسيم المجتمع إلى shards أو خدمة مستقلة لتجنب جعل كائن واحد عنق زجاجة. المنشورات في هذه المرحلة نصية فقط؛ لا يوجد رفع صور اجتماعية أو رسائل مباشرة أو إشعارات فورية أو لوحة إدارة مراجعة بلاغات.
+
 ## API routes
 
 - `GET /health`
@@ -58,9 +60,34 @@ Qaf is a retrieval service, not an OpenAI-compatible chat model. The Worker send
 - `POST /api/chat`
 - `GET /api/conversations`, `GET|DELETE /api/conversations/:uuid`, `DELETE /api/history`
 - `POST /api/feedback`
+- `GET /api/community/posts` — موجز المنشورات مع ترقيم صفحات، وفلترة حسب الوسم أو الكاتب، واحترام إعداد الخصوصية.
+- `POST /api/community/posts` — إنشاء منشور نصي عام أو للمتابعين أو خاص.
+- `POST /api/community/posts/:uuid/like` — إضافة/إزالة إعجاب.
+- `GET|POST /api/community/posts/:uuid/comments` — قراءة التعليقات وإضافة تعليق أو رد.
+- `POST /api/community/users/:uuid/follow` — متابعة/إلغاء متابعة مستخدم موثق.
+- `GET /api/community/users/:uuid` — الملف العام وأرقام التفاعل.
+- `POST /api/community/posts/:uuid/save` و`GET /api/community/saved` — حفظ المنشورات وعرض المحفوظات.
+- `POST /api/community/posts/:uuid/report` — الإبلاغ عن منشور.
+- `DELETE /api/community/posts/:uuid` — حذف منشور صاحبه فقط.
+- حذف الحساب يزيل منشورات المستخدم وتعليقاته وتفاعلاته ومتابعاته ومحفوظاته وبلاغاته من قاعدة المجتمع.
 
 ## Deployment notes
 
 The worker was deployed using the Cloudflare account connection. Re-deployment must preserve the existing Durable Object namespaces/classes and `secret_text` bindings. Do not add a new D1 database: the account was already at its D1 database quota, and existing databases belong to other projects. For the deployment API, keep the current class names `QafAuth` and `QafUserData` and the existing migration tag `v1`.
 
 Never commit `.dev.vars`, credentials, API keys, OTP codes, or session tokens.
+
+## تكامل Quran MCP (قرآن وحديث وتفسير وتلاوة)
+
+يستطيع Worker الآن تنفيذ استرجاع إضافي من خادم Quran MCP عبر REST endpoint المتوافق مع مصدر المشروع:
+
+- عنوان افتراضي: `https://quran-mcp-server.corpimco.workers.dev`
+- متغير اختياري: `QURAN_MCP_URL` (عنوان HTTPS للجذر فقط، دون مسار أو بيانات دخول).
+- نقطة الاستدعاء: `POST /api/call`.
+- أدوات الاسترجاع المستخدمة تلقائياً في الأسئلة الإسلامية: `search_quran` و`search_hadith` (Bukhari وMuslim).
+- تُضاف روابط الآيات بصيغة Quran.com وروابط الأحاديث بصيغة Sunnah.com فقط عند وجود أرقام/معرفات صالحة في نتيجة البحث.
+- تُعرض حالة الاسترجاع في `quran_mcp_search_status` ووقت الاستدعاء في `timings_ms.quran_mcp`.
+- لا يُعتبر فشل MCP سبباً لإيقاف المحادثة؛ يستمر النظام باستخدام Qaf أو مزود النموذج المتاح.
+- نتائج البحث قرائن أولية وليست فتوى، ولا تُستنتج درجة الحديث ما لم يذكر مصدر تخريج موثوق الدرجة صراحة.
+
+يمكن تعطيل هذا المصدر بتعيين `QURAN_MCP_URL` إلى نص فارغ في إعدادات Worker. لا تضع عنواناً يقدمه مستخدم التطبيق في هذا المتغير؛ إنه إعداد تشغيل إداري فقط.

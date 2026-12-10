@@ -182,18 +182,24 @@ test('Qaf official search mode accepts the earlier api alias and validates its h
 });
 
 test('Qaf retrieval searches Arabic passages and sends them to the model as grounded context', async () => {
-  let requestedUrl = '';
-  let requestedOptions;
+  const requested = [];
   const previousFetch = context.fetch;
   context.fetch = async (url, options) => {
-    requestedUrl = String(url);
-    requestedOptions = options;
-    return new Response(JSON.stringify({ results: [{
-      id: 'd9335f69-e54b-59ae-a78c-50db734b8d50',
-      title: 'رياض الصالحين — باب الصبر',
-      url: 'https://qaf.ai/passages/d9335f69-e54b-59ae-a78c-50db734b8d50',
-      text: 'إنما الصبر عند الصدمة الأولى.'
-    }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    requested.push({ url: String(url), options });
+    if (String(url) === 'https://api.qaf.ai/v1/search') {
+      return new Response(JSON.stringify({ results: [{
+        id: 'd9335f69-e54b-59ae-a78c-50db734b8d50',
+        title: 'رياض الصالحين — باب الصبر',
+        url: 'https://qaf.ai/passages/d9335f69-e54b-59ae-a78c-50db734b8d50',
+        text: 'إنما الصبر عند الصدمة الأولى.'
+      }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (String(url) === 'https://quran-mcp-server.corpimco.workers.dev/api/call') {
+      return new Response(JSON.stringify({ success: false, error: { code: 'TEST_NO_MCP_DATA' } }), {
+        status: 200, headers: { 'content-type': 'application/json' }
+      });
+    }
+    throw new Error('Unexpected URL in Qaf retrieval test: ' + String(url));
   };
   let capturedMessages;
   const env = {
@@ -207,10 +213,11 @@ test('Qaf retrieval searches Arabic passages and sends them to the model as grou
   };
   try {
     const result = await context.generateAnswer(env, [{ role: 'user', content: [{ type: 'input_text', text: 'ما معنى الصبر في الحديث؟' }] }], 'تعليمات المساعد', {});
-    assert.equal(requestedUrl, 'https://api.qaf.ai/v1/search');
-    assert.equal(requestedOptions.method, 'POST');
-    assert.equal(requestedOptions.headers.authorization, 'Bearer qaf_sk_test_key_0000000000');
-    assert.deepEqual(JSON.parse(requestedOptions.body), { query: 'ما معنى الصبر في الحديث؟', limit: 5, locale: 'ar' });
+    const qafRequest = requested.find((item) => item.url === 'https://api.qaf.ai/v1/search');
+    assert.ok(qafRequest);
+    assert.equal(qafRequest.options.method, 'POST');
+    assert.equal(qafRequest.options.headers.authorization, 'Bearer qaf_sk_test_key_0000000000');
+    assert.deepEqual(JSON.parse(qafRequest.options.body), { query: 'ما معنى الصبر في الحديث؟', limit: 5, locale: 'ar' });
     assert.match(capturedMessages[0].content, /إنما الصبر عند الصدمة الأولى/);
     assert.equal(result.sources.length, 1);
     assert.equal(result.sources[0].title, 'رياض الصالحين — باب الصبر');
@@ -219,6 +226,44 @@ test('Qaf retrieval searches Arabic passages and sends them to the model as grou
   } finally {
     context.fetch = previousFetch;
   }
+});
+
+test('Quran MCP retrieval searches Quran and hadith and builds source links from structured references', async () => {
+  const calls = [];
+  const previousFetch = context.fetch;
+  context.fetch = async (url, options) => {
+    calls.push({ url: String(url), body: JSON.parse(options.body) });
+    const tool = JSON.parse(options.body).tool;
+    const data = tool === 'search_quran'
+      ? [{ surah: 2, ayah: 286, surahName: 'Al-Baqarah', text: 'لا يكلف الله نفساً إلا وسعها', translation: 'Allah does not burden a soul beyond that it can bear.' }]
+      : [{ hadithNumber: 1, collection: 'bukhari', collectionName: 'Sahih al-Bukhari', text: 'إنما الأعمال بالنيات', book: 'بدء الوحي' }];
+    return new Response(JSON.stringify({ success: true, data }), {
+      status: 200, headers: { 'content-type': 'application/json' }
+    });
+  };
+  try {
+    const result = await context.searchQuranMcp(
+      { QURAN_MCP_URL: 'https://quran-mcp-server.corpimco.workers.dev' },
+      [{ role: 'user', content: 'ما معنى الآية والحديث عن النية؟' }]
+    );
+    assert.equal(calls.length, 2);
+    assert.equal(result.status, 'ok');
+    assert.match(result.context, /لا يكلف الله نفساً إلا وسعها/);
+    assert.match(result.context, /إنما الأعمال بالنيات/);
+    assert.ok(result.sources.some((source) => source.url === 'https://quran.com/2/286'));
+    assert.ok(result.sources.some((source) => source.url === 'https://sunnah.com/bukhari:1'));
+    assert.ok(result.sources.every((source) => source.provider === 'Quran MCP'));
+  } finally {
+    context.fetch = previousFetch;
+  }
+});
+
+test('Quran MCP URL validation requires HTTPS and does not accept credentials or URL paths', () => {
+  assert.equal(context.quranMcpApiUrl({}), 'https://quran-mcp-server.corpimco.workers.dev/api/call');
+  assert.equal(context.quranMcpApiUrl({ QURAN_MCP_URL: '' }), null);
+  assert.equal(context.quranMcpApiUrl({ QURAN_MCP_URL: 'http://quran-mcp.example.com' }), null);
+  assert.equal(context.quranMcpApiUrl({ QURAN_MCP_URL: 'https://user:pass@example.com' }), null);
+  assert.equal(context.quranMcpApiUrl({ QURAN_MCP_URL: 'https://example.com/path' }), null);
 });
 
 test('Qaf rate limiting does not retry another API key from the same account', async () => {
@@ -431,6 +476,11 @@ test('Qaf retrieval outage does not force web search for an ordinary Islamic exp
     if (value === 'https://api.qaf.ai/v1/search') {
       return new Response('{}', { status: 503 });
     }
+    if (value === 'https://quran-mcp-server.corpimco.workers.dev/api/call') {
+      return new Response(JSON.stringify({ success: false, error: { code: 'TEST_NO_MCP_DATA' } }), {
+        status: 200, headers: { 'content-type': 'application/json' }
+      });
+    }
     if (value === 'https://api.openai.com/v1/responses') {
       openAiBody = JSON.parse(options.body);
       return new Response(JSON.stringify({
@@ -535,3 +585,145 @@ test('profile preferences persist across QafUserData instances and reject invali
   );
   assert.equal(afterRestart.getPreferences().profile_display_name, 'محمد اختبار');
 });
+
+test('community Durable Object exposes the complete MVP operation surface', () => {
+  const methods = [
+    'createCommunityPost', 'listCommunityPosts', 'toggleCommunityLike',
+    'listCommunityComments', 'createCommunityComment', 'toggleCommunityFollow',
+    'communityProfileStats', 'saveCommunityPost', 'deleteCommunityPost',
+    'reportCommunityPost', 'deleteCommunityUserData', 'listSavedCommunityPosts'
+  ];
+  for (const method of methods) {
+    assert.equal(typeof context.__userDataClassForTest.prototype[method], 'function', 'QafUserData.' + method + ' must exist');
+  }
+  assert.equal(typeof context.__authClassForTest.prototype.getPublicProfile, 'function');
+});
+
+test('community feed is protected and returns posts for an authenticated viewer', async () => {
+  const responseUnauthorized = await request('/api/community/posts', {
+    headers: { authorization: 'Bearer invalid-session' }
+  }, {
+    JWT_SECRET: 'test-secret',
+    AUTH: { getByName: () => ({ authenticate: async () => null }) },
+    USER_DATA: { getByName: () => ({}) }
+  });
+  assert.equal(responseUnauthorized.status, 401);
+
+  const calls = [];
+  const community = {
+    listCommunityPosts: (viewerId, options) => {
+      calls.push({ viewerId, options });
+      return [{
+        id: '123e4567-e89b-12d3-a456-426614174000',
+        author_id: 'user-2',
+        author_name: 'Muslim',
+        content: 'فائدة نافعة',
+        visibility: 'public',
+        tags: ['القرآن'],
+        likes_count: 2,
+        comments_count: 1,
+        liked_by_me: false
+      }];
+    }
+  };
+  const env = {
+    JWT_SECRET: 'test-secret',
+    AUTH: {
+      getByName: () => ({
+        authenticate: async (token) => token === 'valid-test-session'
+          ? { id: 'user-1', username: 'tester' }
+          : null
+      })
+    },
+    USER_DATA: {
+      getByName: (name) => name === 'community-global-v1' ? community : {}
+    }
+  };
+  const response = await request('/api/community/posts?tag=القرآن&limit=5', {
+    headers: { authorization: 'Bearer valid-test-session' }
+  }, env);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.posts.length, 1);
+  assert.equal(body.posts[0].content, 'فائدة نافعة');
+  assert.equal(calls[0].viewerId, 'user-1');
+  assert.equal(calls[0].options.tag, 'القرآن');
+  assert.equal(calls[0].options.limit, 5);
+});
+
+test('community post creation validates authenticated author and returns 201', async () => {
+  let saved;
+  const community = {
+    createCommunityPost: (input) => {
+      saved = input;
+      return { id: '123e4567-e89b-12d3-a456-426614174000', ...input };
+    }
+  };
+  const env = {
+    JWT_SECRET: 'test-secret',
+    AUTH: {
+      getByName: () => ({
+        authenticate: async () => ({ id: 'user-1', username: 'tester' })
+      })
+    },
+    USER_DATA: {
+      getByName: (name) => name === 'community-global-v1' ? community : {}
+    }
+  };
+  const response = await request('/api/community/posts', {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer valid-test-session',
+      'content-type': 'application/json'
+    },
+    body: JSON.stringify({
+      content: 'نصيحة نافعة للمجتمع',
+      visibility: 'followers',
+      tags: ['القرآن', 'الأخلاق']
+    })
+  }, env);
+  assert.equal(response.status, 201);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(saved.authorId, 'user-1');
+  assert.equal(saved.authorName, 'tester');
+  assert.equal(saved.visibility, 'followers');
+  assert.deepEqual(saved.tags, ['القرآن', 'الأخلاق']);
+});
+
+test('community comment creation returns HTTP 201 for an authenticated author', async () => {
+  let saved;
+  const community = {
+    createCommunityComment: (input) => {
+      saved = input;
+      return { id: 'comment-1', ...input };
+    }
+  };
+  const env = {
+    JWT_SECRET: 'test-secret',
+    AUTH: {
+      getByName: () => ({
+        authenticate: async () => ({ id: 'user-1', username: 'tester' })
+      })
+    },
+    USER_DATA: {
+      getByName: (name) => name === 'community-global-v1' ? community : {}
+    }
+  };
+  const response = await request('/api/community/posts/123e4567-e89b-12d3-a456-426614174000/comments', {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer valid-test-session',
+      'content-type': 'application/json'
+    },
+    body: JSON.stringify({ content: 'جزاك الله خيراً' })
+  }, env);
+  assert.equal(response.status, 201);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(saved.postId, '123e4567-e89b-12d3-a456-426614174000');
+  assert.equal(saved.authorId, 'user-1');
+  assert.equal(saved.content, 'جزاك الله خيراً');
+});
+

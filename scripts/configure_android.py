@@ -108,3 +108,50 @@ if wrapper.exists():
     if count == 0:
         raise SystemExit("Could not update Gradle wrapper distribution URL")
     wrapper.write_text(source, encoding="utf-8")
+
+# Configure production APK signing only from runner-provided secret variables.
+# No keystore file or password is written into the repository.
+if app_gradle.name == "build.gradle.kts":
+    gradle = app_gradle.read_text(encoding="utf-8")
+    signing_header = """val releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+val releaseStorePassword = System.getenv("ANDROID_STORE_PASSWORD")
+val releaseKeyAlias = System.getenv("ANDROID_KEY_ALIAS")
+val releaseKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank() &&
+    !releaseStorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank() &&
+    file(releaseKeystorePath ?: "").isFile
+
+"""
+    if "val hasReleaseSigning" not in gradle:
+        if "android {" not in gradle:
+            raise SystemExit("Could not locate android block for signing configuration")
+        gradle = gradle.replace("android {", signing_header + "android {", 1)
+
+    production_signing = """    signingConfigs {
+        create("production") {
+            if (hasReleaseSigning) {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
+"""
+    if 'create("production")' not in gradle:
+        if "    buildTypes {" not in gradle:
+            raise SystemExit("Could not locate buildTypes block for production signing")
+        gradle = gradle.replace("    buildTypes {", production_signing + "    buildTypes {", 1)
+
+    gradle, signing_count = re.subn(
+        r'signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)',
+        'signingConfig = if (hasReleaseSigning) signingConfigs.getByName("production") else signingConfigs.getByName("debug")',
+        gradle,
+        count=1,
+    )
+    if signing_count == 0 and "signingConfig = if (hasReleaseSigning)" not in gradle:
+        raise SystemExit("Could not configure the Android release signing selection")
+    app_gradle.write_text(gradle, encoding="utf-8")

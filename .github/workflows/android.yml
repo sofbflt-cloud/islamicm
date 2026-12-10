@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   worker:
@@ -31,17 +31,6 @@ jobs:
         run: python3 release/patches/fix_verify_page.py mobile/lib/main.dart
       - name: Preserve existing auth data namespace
         run: python3 release/patches/preserve_existing_auth_namespace.py worker/src.js
-      - name: Publish regular source directories to GitHub
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add mobile worker scripts README_AR.md DESIGN_REFERENCE_AR.md
-          if ! git diff --cached --quiet; then
-            git commit -m "Add Flutter and Cloudflare Worker source directories"
-            git push origin HEAD:main
-          else
-            echo "Source files are already published."
-          fi
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -116,9 +105,42 @@ jobs:
           gradle_sha1="$(keytool -list -v -keystore "$HOME/.config/.android/debug.keystore" -storepass android -alias androiddebugkey | awk '/SHA1:/{print $2; exit}')"
           test -n "$cached_sha1" && test "$cached_sha1" = "$gradle_sha1"
           echo "Verified Gradle keystore matches cached OAuth keystore: $gradle_sha1"
-      - name: Print Android debug certificate fingerprint
-        run: keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | tee "$GITHUB_WORKSPACE/android-signing-fingerprint.txt"
-      - name: Upload Android debug fingerprint
+      - name: Configure production Android signing from GitHub Secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            test -n "${ANDROID_STORE_PASSWORD:-}" || { echo "ANDROID_STORE_PASSWORD is required."; exit 1; }
+            test -n "${ANDROID_KEY_ALIAS:-}" || { echo "ANDROID_KEY_ALIAS is required."; exit 1; }
+            test -n "${ANDROID_KEY_PASSWORD:-}" || { echo "ANDROID_KEY_PASSWORD is required."; exit 1; }
+            key_store="$RUNNER_TEMP/muslim-release-signing.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$key_store"
+            chmod 600 "$key_store"
+            test -s "$key_store"
+            keytool -list -keystore "$key_store" -storepass "$ANDROID_STORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
+            echo "ANDROID_KEYSTORE_PATH=$key_store" >> "$GITHUB_ENV"
+            echo "ANDROID_STORE_PASSWORD=$ANDROID_STORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "RELEASE_SIGNING_MODE=production" >> "$GITHUB_ENV"
+            echo "Configured production release signing from protected GitHub Secrets."
+          else
+            echo "RELEASE_SIGNING_MODE=debug" >> "$GITHUB_ENV"
+            echo "Production signing secrets are absent; this run will create a debug-signed APK for testing only."
+          fi
+      - name: Print Android signing certificate fingerprint
+        shell: bash
+        run: |
+          if [ -n "${ANDROID_KEYSTORE_PATH:-}" ]; then
+            keytool -list -v -keystore "$ANDROID_KEYSTORE_PATH" -storepass "$ANDROID_STORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" | tee "$GITHUB_WORKSPACE/android-signing-fingerprint.txt"
+          else
+            keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | tee "$GITHUB_WORKSPACE/android-signing-fingerprint.txt"
+          fi
+      - name: Upload Android signing fingerprint
         uses: actions/upload-artifact@v4
         with:
           name: android-signing-fingerprint
@@ -141,7 +163,7 @@ jobs:
         run: rm -f mobile/test/widget_test.dart
       - name: Apply Android label and permissions
         run: python3 scripts/configure_android.py
-      - name: Verify Android OAuth keystore path
+      - name: Verify generated CI debug keystore paths
         run: |
           expected_sha1="$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | awk '/SHA1:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
           gradle_sha1="$(keytool -list -v -keystore "$HOME/.config/.android/debug.keystore" -storepass android -alias androiddebugkey | awk '/SHA1:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
@@ -201,16 +223,20 @@ jobs:
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
           test -n "$APKSIGNER"
           "$APKSIGNER" verify --verbose --print-certs "$APK" | tee android-apk-signing.txt
-          expected_sha1="$(keytool -list -v -keystore "$HOME/.config/.android/debug.keystore" -storepass android -alias androiddebugkey | awk '/SHA1:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          if [ -n "${ANDROID_KEYSTORE_PATH:-}" ]; then
+            expected_sha1="$(keytool -list -v -keystore "$ANDROID_KEYSTORE_PATH" -storepass "$ANDROID_STORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" | awk '/SHA1:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          else
+            expected_sha1="$(keytool -list -v -keystore "$HOME/.config/.android/debug.keystore" -storepass android -alias androiddebugkey | awk '/SHA1:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          fi
           actual_sha1="$(grep -E 'certificate SHA-1 digest:' android-apk-signing.txt | head -n 1 | sed 's/.*certificate SHA-1 digest: //' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
           test -n "$actual_sha1"
           if [ "$actual_sha1" != "$expected_sha1" ]; then
-            echo "APK signature SHA-1 does not match the Google OAuth signing key."
+            echo "APK signature SHA-1 does not match the configured Android signing certificate."
             echo "Expected: $expected_sha1"
             echo "Actual:   $actual_sha1"
             exit 1
           fi
-          echo "Verified: APK signature SHA-1 matches the Android OAuth certificate."
+          echo "Verified: APK signature SHA-1 matches the selected Android signing certificate."
       - name: Upload APK signing verification
         uses: actions/upload-artifact@v4
         with:
