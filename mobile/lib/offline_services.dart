@@ -141,7 +141,7 @@ class _SqliteTableSpec {
 
 /// Downloads and installs an authorized Shamela data archive in app-private
 /// storage. The archive itself is never opened in another app or browser.
-class LocalShamelaLibrary {
+class LocalShamelaLibrary with WidgetsBindingObserver {
   LocalShamelaLibrary._();
   static final LocalShamelaLibrary instance = LocalShamelaLibrary._();
 
@@ -419,11 +419,13 @@ class LocalShamelaLibrary {
     }
     if (existing?.status == TaskStatus.complete) {
       await refreshDownloadState();
-      if (_installing || await isInstalled) return;
-      final archive = await _libraryArchiveFile;
-      if (await archive.exists() && await archive.length() > 100) {
-        await _installDownloadedArchive();
-        if (await isInstalled) return;
+      if (_installing) return;
+      if (!await isInstalled) {
+        final archive = await _libraryArchiveFile;
+        if (await archive.exists() && await archive.length() > 100) {
+          await _installDownloadedArchive();
+          if (await isInstalled) return;
+        }
       }
     }
     if (existing != null) {
