@@ -75,6 +75,105 @@ async function verifyToken(token, secret) {
     return payload.exp > Math.floor(Date.now() / 1000) ? payload : null;
   } catch { return null; }
 }
+
+let GOOGLE_JWKS_CACHE = null;
+let GOOGLE_JWKS_CACHE_EXPIRES = 0;
+
+function decodeBase64UrlBytes(value) {
+  const normalized = String(value).replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
+  const binary = atob(padded);
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+
+function decodeBase64UrlJson(value) {
+  return JSON.parse(new TextDecoder().decode(decodeBase64UrlBytes(value)));
+}
+
+async function getGoogleSigningKeys() {
+  if (GOOGLE_JWKS_CACHE && Date.now() < GOOGLE_JWKS_CACHE_EXPIRES) return GOOGLE_JWKS_CACHE;
+  let response;
+  try {
+    response = await fetch('https://www.googleapis.com/oauth2/v3/certs', {
+      headers: { accept: 'application/json' }
+    });
+  } catch {
+    throw new Error('GOOGLE_KEYS_UNAVAILABLE');
+  }
+  if (!response.ok) throw new Error('GOOGLE_KEYS_UNAVAILABLE');
+  const data = await response.json();
+  if (!Array.isArray(data.keys) || !data.keys.length) throw new Error('GOOGLE_KEYS_UNAVAILABLE');
+  const cacheControl = response.headers.get('cache-control') || '';
+  const maxAge = Number(cacheControl.match(/max-age=(\\d+)/i)?.[1] || 3600);
+  GOOGLE_JWKS_CACHE = data.keys;
+  GOOGLE_JWKS_CACHE_EXPIRES = Date.now() + Math.max(60, Math.min(maxAge, 21600)) * 1000;
+  return GOOGLE_JWKS_CACHE;
+}
+
+async function verifyGoogleIdToken(idToken, clientId) {
+  if (typeof idToken !== 'string' || idToken.length > 8192 || !clientId) throw new Error('GOOGLE_TOKEN_INVALID');
+  const parts = idToken.split('.');
+  if (parts.length !== 3) throw new Error('GOOGLE_TOKEN_INVALID');
+
+  let header;
+  let claims;
+  try {
+    header = decodeBase64UrlJson(parts[0]);
+    claims = decodeBase64UrlJson(parts[1]);
+  } catch {
+    throw new Error('GOOGLE_TOKEN_INVALID');
+  }
+  if (header.alg !== 'RS256' || typeof header.kid !== 'string') throw new Error('GOOGLE_TOKEN_INVALID');
+
+  const now = Math.floor(Date.now() / 1000);
+  const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  const issuerValid = claims.iss === 'https://accounts.google.com' || claims.iss === 'accounts.google.com';
+  const audienceValid = audiences.includes(clientId) && (audiences.length === 1 || claims.azp === clientId);
+  const timeValid = Number.isFinite(Number(claims.exp)) && Number(claims.exp) > now &&
+    Number.isFinite(Number(claims.iat)) && Number(claims.iat) <= now + 60;
+  const emailVerified = claims.email_verified === true || claims.email_verified === 'true';
+  if (!issuerValid || !audienceValid || !timeValid || !emailVerified ||
+      typeof claims.sub !== 'string' || claims.sub.length < 1 || claims.sub.length > 255 ||
+      !validateEmail(claims.email)) {
+    throw new Error('GOOGLE_TOKEN_INVALID');
+  }
+
+  const keys = await getGoogleSigningKeys();
+  const jwk = keys.find((key) => key.kid === header.kid && key.kty === 'RSA' && (!key.use || key.use === 'sig'));
+  if (!jwk) throw new Error('GOOGLE_KEYS_UNAVAILABLE');
+
+  let publicKey;
+  try {
+    publicKey = await crypto.subtle.importKey(
+      'jwk',
+      jwk,
+      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+      false,
+      ['verify']
+    );
+  } catch {
+    throw new Error('GOOGLE_KEYS_UNAVAILABLE');
+  }
+
+  let signatureValid = false;
+  try {
+    signatureValid = await crypto.subtle.verify(
+      { name: 'RSASSA-PKCS1-v1_5' },
+      publicKey,
+      decodeBase64UrlBytes(parts[2]),
+      new TextEncoder().encode(parts[0] + '.' + parts[1])
+    );
+  } catch {
+    throw new Error('GOOGLE_TOKEN_INVALID');
+  }
+  if (!signatureValid) throw new Error('GOOGLE_TOKEN_INVALID');
+
+  return {
+    sub: claims.sub,
+    email: claims.email.trim().toLowerCase(),
+    name: typeof claims.name === 'string' ? claims.name.slice(0, 120) : ''
+  };
+}
 function randomCode() {
   const value = new Uint32Array(1);
   crypto.getRandomValues(value);
@@ -555,6 +654,8 @@ export class QafAuth extends DurableObject {
       )`);
       try { ctx.storage.sql.exec('ALTER TABLE users ADD COLUMN invite_code TEXT'); } catch { /* already exists */ }
       try { ctx.storage.sql.exec('ALTER TABLE users ADD COLUMN referred_by TEXT'); } catch { /* already exists */ }
+      try { ctx.storage.sql.exec('ALTER TABLE users ADD COLUMN google_sub TEXT'); } catch { /* already exists */ }
+      ctx.storage.sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_unique ON users(google_sub) WHERE google_sub IS NOT NULL');
       ctx.storage.sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_username_unique ON users(lower(username))');
       ctx.storage.sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique ON users(lower(email))');
       ctx.storage.sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_invite_unique ON users(invite_code)');
@@ -627,6 +728,102 @@ export class QafAuth extends DurableObject {
       uid(), user.id, await sha256(token), expiresAt * 1000, nowIso()
     );
     return token;
+  }
+
+  async googleLogin({ id_token, invite_code }) {
+    let identity;
+    try {
+      identity = await verifyGoogleIdToken(id_token, String(this.env.GOOGLE_CLIENT_ID || '').trim());
+    } catch (error) {
+      const unavailable = ['GOOGLE_KEYS_UNAVAILABLE'].includes(error.message);
+      return {
+        status: unavailable ? 503 : 401,
+        error: unavailable
+          ? 'تعذر التحقق من خدمة Google حالياً. حاول مرة أخرى.'
+          : 'تعذر التحقق من حساب Google. أعد تسجيل الدخول وحاول مجدداً.'
+      };
+    }
+
+    let user = this.ctx.storage.sql.exec(
+      'SELECT id, username, email, verified_at, google_sub FROM users WHERE google_sub = ? LIMIT 1',
+      identity.sub
+    ).toArray()[0];
+
+    if (!user) {
+      user = this.ctx.storage.sql.exec(
+        'SELECT id, username, email, verified_at, google_sub FROM users WHERE lower(email) = lower(?) LIMIT 1',
+        identity.email
+      ).toArray()[0];
+
+      if (user) {
+        if (user.google_sub && user.google_sub !== identity.sub) {
+          return { status: 409, error: 'هذا البريد مرتبط بحساب Google آخر. سجّل الدخول بالطريقة المرتبطة بحسابك الحالي.' };
+        }
+        const now = nowIso();
+        this.ctx.storage.sql.exec(
+          'UPDATE users SET google_sub = ?, verified_at = COALESCE(verified_at, ?), updated_at = ? WHERE id = ?',
+          identity.sub, now, now, user.id
+        );
+      } else {
+        let referredBy = null;
+        const invite = String(invite_code || '').trim().toUpperCase();
+        if (invite) {
+          const inviter = this.ctx.storage.sql.exec(
+            'SELECT id FROM users WHERE upper(invite_code) = ?',
+            invite
+          ).toArray()[0];
+          if (inviter) referredBy = inviter.id;
+        }
+
+        const prefix = identity.email.split('@')[0].toLowerCase().replace(/[^a-z0-9_.-]/g, '').slice(0, 14);
+        let username = prefix.length >= 3 ? prefix : 'user' + identity.sub.slice(-8);
+        let available = false;
+        for (let attempt = 0; attempt < 10; attempt += 1) {
+          const collision = this.ctx.storage.sql.exec(
+            'SELECT id FROM users WHERE lower(username) = lower(?) LIMIT 1',
+            username
+          ).toArray()[0];
+          if (!collision) { available = true; break; }
+          username = (prefix.slice(0, 10) || 'member') + '_' + randomInviteCode().slice(0, 6).toLowerCase();
+        }
+        if (!available) return { status: 409, error: 'تعذر إنشاء اسم مستخدم تلقائي. تواصل مع الدعم.' };
+
+        const id = uid();
+        const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+        const passwordHash = hex(crypto.getRandomValues(new Uint8Array(32)));
+        const now = nowIso();
+        try {
+          this.ctx.storage.sql.exec(
+            'INSERT INTO users (id, username, email, password_hash, password_salt, verified_at, created_at, updated_at, invite_code, referred_by, google_sub) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            id, username, identity.email, passwordHash, salt, now, now, now, randomInviteCode(), referredBy, identity.sub
+          );
+          user = { id, username, email: identity.email, verified_at: now, google_sub: identity.sub };
+        } catch {
+          const raced = this.ctx.storage.sql.exec(
+            'SELECT id, username, email, verified_at, google_sub FROM users WHERE lower(email) = lower(?) LIMIT 1',
+            identity.email
+          ).toArray()[0];
+          if (!raced || (raced.google_sub && raced.google_sub !== identity.sub)) {
+            return { status: 409, error: 'تعذر إنشاء الحساب بهذا البريد. جرّب تسجيل الدخول أو تواصل مع الدعم.' };
+          }
+          const nowAfterRace = nowIso();
+          this.ctx.storage.sql.exec(
+            'UPDATE users SET google_sub = ?, verified_at = COALESCE(verified_at, ?), updated_at = ? WHERE id = ?',
+            identity.sub, nowAfterRace, nowAfterRace, raced.id
+          );
+          user = raced;
+        }
+      }
+    }
+
+    const sessionUser = this.userById(user.id);
+    if (!sessionUser) return { status: 500, error: 'تعذر تحميل الحساب بعد تسجيل الدخول.' };
+    return {
+      status: 200,
+      ok: true,
+      token: await this.createSession(sessionUser),
+      user: sessionUser
+    };
   }
 
   async register({ username, email, password, invite_code }) {
@@ -949,7 +1146,7 @@ async function route(request, env) {
     return json({
       ok: true, service: 'muslim-islamic-ai-api', version: VERSION, storage: 'sqlite-durable-objects',
       openai_keys_configured: getOpenAiKeys(env).length, workers_ai_ready: Boolean(env.AI),
-      email_ready: Boolean(env.SMTP_USER && env.SMTP_APP_PASSWORD), qaf_api_keys_configured: getQafKeys(env).length,
+      email_ready: Boolean(env.SMTP_USER && env.SMTP_APP_PASSWORD), google_auth_ready: Boolean(env.GOOGLE_CLIENT_ID), qaf_api_keys_configured: getQafKeys(env).length,
       qaf_api_base_url_configured: Boolean(qafEndpoint(env)),
       image_analysis: getOpenAiKeys(env).length > 0 || (getQafKeys(env).length > 0 && Boolean(qafEndpoint(env))) || Boolean(env.AI)
     });
@@ -962,11 +1159,16 @@ async function route(request, env) {
     const code = htmlEscape(inviteMatch[1].toUpperCase());
     return htmlResponse(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>دعوة إلى مسلم</title><body style="font-family:system-ui;background:#0b0b0d;color:white;text-align:center;padding:48px 20px"><h1>مسلم | م</h1><p>انضم إلى مساعدك الإسلامي الذكي</p><p style="font-size:26px;letter-spacing:4px">${code}</p><p>استخدم رمز الدعوة عند إنشاء حسابك.</p></body></html>`);
   }
-  if (!env.AUTH || !env.USER_DATA || !env.JWT_SECRET) return fail('إعدادات الخادم غير مكتملة.', 503, 'SERVER_NOT_CONFIGURED');
+  if (request.method === 'GET' && path === '/api/auth/google/config') {
+    const clientId = String(env.GOOGLE_CLIENT_ID || '').trim();
+    return json({ ok: true, enabled: Boolean(clientId), server_client_id: clientId || null });
+  }
+    if (!env.AUTH || !env.USER_DATA || !env.JWT_SECRET) return fail('إعدادات الخادم غير مكتملة.', 503, 'SERVER_NOT_CONFIGURED');
   const auth = env.AUTH.getByName(AUTH_OBJECT_NAME);
   const body = ['POST', 'PATCH', 'PUT'].includes(request.method) ? await parseBody(request) : {};
   if (['POST', 'PATCH', 'PUT'].includes(request.method) && !body) return fail('بيانات الطلب غير صالحة أو يتجاوز حجمها المسموح.');
 
+  if (request.method === 'POST' && path === '/api/auth/google') return statusResult(await auth.googleLogin(body));
   if (request.method === 'POST' && path === '/api/auth/register') return statusResult(await auth.register(body));
   if (request.method === 'POST' && path === '/api/auth/verify') return statusResult(await auth.verify(body));
   if (request.method === 'POST' && path === '/api/auth/login') return statusResult(await auth.login(body));
