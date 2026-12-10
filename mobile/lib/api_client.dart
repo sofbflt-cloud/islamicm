@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -26,6 +27,7 @@ class ApiClient {
     String method = 'GET',
     Map<String, dynamic>? body,
     bool auth = false,
+    Duration? requestTimeout,
   }) async {
     if (baseUrl.isEmpty) throw const ApiException('عنوان الخادم غير مضبوط.');
     final uri = Uri.parse('$baseUrl$path');
@@ -43,7 +45,7 @@ class ApiClient {
     try {
       switch (method.toUpperCase()) {
         case 'POST':
-          response = await _client.post(uri, headers: headers, body: encoded).timeout(const Duration(seconds: 90));
+          response = await _client.post(uri, headers: headers, body: encoded).timeout(requestTimeout ?? const Duration(seconds: 90));
           break;
         case 'PATCH':
           response = await _client.patch(uri, headers: headers, body: encoded).timeout(const Duration(seconds: 45));
@@ -57,6 +59,8 @@ class ApiClient {
         default:
           response = await _client.get(uri, headers: headers).timeout(const Duration(seconds: 30));
       }
+    } on TimeoutException {
+      throw const ApiException('تأخر الخادم عن الرد. تحقق من الاتصال ثم حاول مجدداً.');
     } on http.ClientException {
       throw const ApiException('تعذر الاتصال بالخادم. تحقق من الإنترنت وحاول مجدداً.');
     } on FormatException {
@@ -128,11 +132,17 @@ class ApiClient {
     String message, {
     String? conversationId,
     Map<String, dynamic>? image,
-  }) => request('/api/chat', method: 'POST', auth: true, body: {
+  }) => request(
+        '/api/chat',
+        method: 'POST',
+        auth: true,
+        requestTimeout: const Duration(seconds: 50),
+        body: {
         'message': message,
         if (conversationId != null) 'conversation_id': conversationId,
         if (image != null) 'image': image,
-      });
+      },
+      );
 
   Future<Map<String, dynamic>> conversations() => request('/api/conversations', auth: true);
   Future<Map<String, dynamic>> conversation(String id) => request('/api/conversations/$id', auth: true);
