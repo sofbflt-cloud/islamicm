@@ -71,6 +71,11 @@ jobs:
         run: python3 release/patches/fix_verify_page.py mobile/lib/main.dart
       - name: Preserve existing auth data namespace
         run: python3 release/patches/preserve_existing_auth_namespace.py worker/src.js
+      - name: Set up Java 17 for Gradle
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
