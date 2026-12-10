@@ -705,8 +705,10 @@ async function generateAnswer(env, input, instructions, preferences) {
 
   const openAiKeys = getOpenAiKeys(env);
   const complex = needsDeeperReasoning(query);
-  const wantsSearch = shouldUseWebSearch(query) ||
-    (isIslamicQuery(query) && !['ok', 'not_needed'].includes(qaf.status));
+  // Search the web only when the user asks for current information or
+  // explicitly requests a search. A temporary Qaf outage must not turn every
+  // ordinary Islamic question into a slower web-search request.
+  const wantsSearch = shouldUseWebSearch(query);
   const generationStarted = Date.now();
   let answer;
   if (openAiKeys.length) {
