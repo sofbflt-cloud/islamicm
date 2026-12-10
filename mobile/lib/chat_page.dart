@@ -13,6 +13,8 @@ import 'api_client.dart';
 import 'invite_page.dart';
 import 'main.dart';
 import 'settings_pages.dart';
+import 'offline_assets_page.dart';
+import 'offline_services.dart';
 
 class ChatMessage {
   ChatMessage({required this.role, required this.content, this.sources = const [], this.pending = false, this.attachmentName});
@@ -48,6 +50,7 @@ class _ChatPageState extends State<ChatPage> {
   Map<String, dynamic>? _user;
   List<Map<String, dynamic>> _conversations = [];
   String _language = 'ar';
+  bool _offlineMode = false;
 
   @override
   void initState() {
@@ -189,42 +192,111 @@ class _ChatPageState extends State<ChatPage> {
     final question = _text.text.trim();
     final selected = _attachment;
     if (question.isEmpty && selected == null) return;
+    if (_offlineMode && selected != null) {
+      _toast('تحليل الصور يحتاج اتصالاً بالإنترنت. أوقف وضع دون اتصال لإرسال الصورة.');
+      return;
+    }
     if (selected != null) {
       final size = await selected.length();
-      if (size > 7 * 1024 * 1024) { _toast('حجم الصورة كبير. اختر صورة أقل من 7 ميغابايت.'); return; }
+      if (size > 7 * 1024 * 1024) {
+        _toast('حجم الصورة كبير. اختر صورة أقل من 7 ميغابايت.');
+        return;
+      }
     }
+
+    final history = _messages
+        .where((item) => !item.pending)
+        .toList()
+        .reversed
+        .take(8)
+        .toList()
+        .reversed
+        .map((item) => <String, String>{
+              'role': item.role,
+              'content': item.content,
+            })
+        .toList();
+
     Map<String, dynamic>? imagePayload;
     if (selected != null) {
       final bytes = await selected.readAsBytes();
       final name = selected.name.toLowerCase();
-      final mime = name.endsWith('.png') ? 'image/png' : (name.endsWith('.webp') ? 'image/webp' : 'image/jpeg');
-      imagePayload = {'name': selected.name, 'mime_type': mime, 'data': base64Encode(bytes)};
+      final mime = name.endsWith('.png')
+          ? 'image/png'
+          : (name.endsWith('.webp') ? 'image/webp' : 'image/jpeg');
+      imagePayload = {
+        'name': selected.name,
+        'mime_type': mime,
+        'data': base64Encode(bytes),
+      };
     }
+
     setState(() {
       _busy = true;
-      _messages.add(ChatMessage(role: 'user', content: question.isEmpty ? 'حلّل الصورة المرفقة.' : question, attachmentName: selected?.name));
+      _messages.add(ChatMessage(
+        role: 'user',
+        content: question.isEmpty ? 'حلّل الصورة المرفقة.' : question,
+        attachmentName: selected?.name,
+      ));
       _messages.add(ChatMessage(role: 'assistant', content: '', pending: true));
       _text.clear();
       _attachment = null;
     });
     _jumpToBottom();
+
     try {
-      final result = await widget.api.chat(question, conversationId: _conversationId, image: imagePayload);
-      final sources = (result['sources'] as List? ?? []).whereType<Map>().map((item) => Map<String, dynamic>.from(item)).toList();
-      final id = result['conversation_id']?.toString();
+      late String answer;
+      late List<Map<String, dynamic>> sources;
+
+      if (_offlineMode) {
+        final references = await LocalShamelaLibrary.instance.search(
+          question,
+          limit: 5,
+        );
+        final buffer = StringBuffer();
+        await for (final token in OfflineModelService.instance.generate(
+          question: question,
+          references: references,
+          history: history,
+        )) {
+          buffer.write(token);
+        }
+        answer = buffer.toString().trim();
+        sources = references.map((item) => item.toSourceMap()).toList();
+      } else {
+        final result = await widget.api.chat(
+          question,
+          conversationId: _conversationId,
+          image: imagePayload,
+        );
+        sources = (result['sources'] as List? ?? [])
+            .whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList();
+        answer = result['answer']?.toString() ?? '';
+        final id = result['conversation_id']?.toString();
+        if (mounted) _conversationId = id;
+        if (mounted) _loadConversations();
+      }
+
       if (mounted) {
         setState(() {
-          _conversationId = id;
           _messages.removeWhere((item) => item.pending);
-          _messages.add(ChatMessage(role: 'assistant', content: result['answer']?.toString() ?? '', sources: sources));
+          _messages.add(ChatMessage(
+            role: 'assistant',
+            content: answer.isEmpty ? 'لم يُرجع النموذج نصاً. حاول صياغة السؤال بطريقة أخرى.' : answer,
+            sources: sources,
+          ));
         });
-        _loadConversations();
       }
     } catch (error) {
       if (mounted) {
         setState(() {
           _messages.removeWhere((item) => item.pending);
-          _messages.add(ChatMessage(role: 'assistant', content: 'تعذر الحصول على إجابة.\n\n${error.toString()}'));
+          _messages.add(ChatMessage(
+            role: 'assistant',
+            content: 'تعذر الحصول على إجابة.\n\n' + error.toString(),
+          ));
         });
       }
     } finally {
@@ -256,6 +328,39 @@ class _ChatPageState extends State<ChatPage> {
     Navigator.push(context, MaterialPageRoute(builder: (_) => InvitePage(api: widget.api)));
   }
 
+  Future<void> _openOfflineAssets() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const OfflineAssetsPage()),
+    );
+    if (!mounted) return;
+    final ready = await OfflineModelService.instance.isLoaded;
+    if (!mounted) return;
+    setState(() => _offlineMode = ready);
+  }
+
+  Future<void> _setOfflineMode(bool enabled) async {
+    if (!enabled) {
+      setState(() => _offlineMode = false);
+      return;
+    }
+    if (_attachment != null) {
+      _toast('أزل الصورة أو استخدم الوضع المتصل لتحليل الصور.');
+      return;
+    }
+    if (await OfflineModelService.instance.isLoaded) {
+      if (mounted) setState(() => _offlineMode = true);
+      return;
+    }
+    await _openOfflineAssets();
+    if (!mounted) return;
+    if (!await OfflineModelService.instance.isLoaded) {
+      _toast('نزّل النموذج المحلي وشغّله أولاً من صفحة المكتبة والذكاء المحلي.');
+    } else {
+      setState(() => _offlineMode = true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Directionality(
         textDirection: TextDirection.rtl,
@@ -263,7 +368,10 @@ class _ChatPageState extends State<ChatPage> {
           appBar: AppBar(
             leading: Builder(builder: (context) => IconButton(onPressed: () => Scaffold.of(context).openDrawer(), icon: const Icon(Icons.menu_rounded))),
             title: Row(mainAxisSize: MainAxisSize.min, children: [const MuslimMark(size: 34), const SizedBox(width: 9), const Text('مسلم | م')]),
-            actions: [IconButton(onPressed: _openProfile, icon: const Icon(Icons.account_circle_outlined), tooltip: 'الملف الشخصي')],
+            actions: [
+              IconButton(onPressed: _openOfflineAssets, icon: const Icon(Icons.offline_bolt_outlined), tooltip: 'المكتبة والذكاء المحلي'),
+              IconButton(onPressed: _openProfile, icon: const Icon(Icons.account_circle_outlined), tooltip: 'الملف الشخصي'),
+            ],
           ),
           drawer: _buildDrawer(),
           body: Column(children: [
@@ -333,15 +441,84 @@ class _ChatPageState extends State<ChatPage> {
         },
       );
 
-  Widget _buildSources(List<Map<String, dynamic>> sources) => Padding(padding: const EdgeInsets.only(top: 10), child: Container(padding: const EdgeInsets.all(11), decoration: BoxDecoration(color: Theme.of(context).colorScheme.primary.withOpacity(.07), borderRadius: BorderRadius.circular(14)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('المصادر', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12)), const SizedBox(height: 7), ...sources.take(10).map((source) {
-    final href = source['url']?.toString() ?? '';
-    final title = source['title']?.toString() ?? href;
-    return InkWell(onTap: () { final uri = Uri.tryParse(href); if (uri != null) launchUrl(uri, mode: LaunchMode.externalApplication); }, child: Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(children: [const Icon(Icons.open_in_new, size: 14, color: appMuted), const SizedBox(width: 8), Expanded(child: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 12, fontWeight: FontWeight.w700)))])));
-  })])));
+  Widget _buildSources(List<Map<String, dynamic>> sources) => Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Container(
+          padding: const EdgeInsets.all(11),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.primary.withOpacity(.07),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('المصادر', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12)),
+              const SizedBox(height: 7),
+              ...sources.take(10).map((source) {
+                final href = source['url']?.toString() ?? '';
+                final title = source['title']?.toString() ?? href;
+                final hasLink = Uri.tryParse(href)?.hasAbsolutePath == true;
+                return InkWell(
+                  onTap: hasLink
+                      ? () => launchUrl(Uri.parse(href), mode: LaunchMode.externalApplication)
+                      : null,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(children: [
+                      Icon(
+                        hasLink ? Icons.open_in_new : Icons.menu_book_outlined,
+                        size: 14,
+                        color: appMuted,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: hasLink ? Theme.of(context).colorScheme.primary : appMuted,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ]),
+                  ),
+                );
+              }),
+            ],
+          ),
+        ),
+      );
 
   Widget _buildComposer() => Padding(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 7),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 9),
+            child: Row(children: [
+              ChoiceChip(
+                selected: !_offlineMode,
+                label: const Text('متصل'),
+                avatar: const Icon(Icons.cloud_outlined, size: 16),
+                onSelected: (selected) { if (selected) _setOfflineMode(false); },
+              ),
+              const SizedBox(width: 8),
+              ChoiceChip(
+                selected: _offlineMode,
+                label: const Text('دون اتصال'),
+                avatar: const Icon(Icons.offline_bolt_rounded, size: 16),
+                onSelected: (selected) { if (selected) _setOfflineMode(true); },
+              ),
+              const Spacer(),
+              IconButton(
+                onPressed: _openOfflineAssets,
+                tooltip: 'إدارة المكتبة والنموذج المحلي',
+                icon: const Icon(Icons.download_for_offline_outlined),
+              ),
+            ]),
+          ),
           if (_attachment != null) Container(margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(9), decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(16)), child: Row(children: [ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.file(File(_attachment!.path), width: 54, height: 54, fit: BoxFit.cover)), const SizedBox(width: 10), Expanded(child: Text(_attachment!.name, maxLines: 1, overflow: TextOverflow.ellipsis)), IconButton(onPressed: () => setState(() => _attachment = null), icon: const Icon(Icons.close))])),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
@@ -364,6 +541,15 @@ class _ChatPageState extends State<ChatPage> {
           ListTile(leading: const Icon(Icons.person_outline), title: const Text('الملف الشخصي'), onTap: _openProfile),
           ListTile(leading: const Icon(Icons.card_giftcard_outlined), title: const Text('بطاقة دعوة صديق'), onTap: _openInvite),
           ListTile(leading: const Icon(Icons.tune_rounded), title: const Text('الإعدادات والتخصيص'), onTap: _openSettings),
+          ListTile(
+            leading: const Icon(Icons.offline_bolt_rounded),
+            title: const Text('المكتبة والذكاء المحلي'),
+            subtitle: const Text('تنزيل وتشغيل دون إنترنت'),
+            onTap: () {
+              Navigator.pop(context);
+              _openOfflineAssets();
+            },
+          ),
           const Divider(height: 14),
           const Padding(padding: EdgeInsets.fromLTRB(18, 8, 18, 6), child: Text('المحادثات الأخيرة', style: TextStyle(color: appMuted, fontWeight: FontWeight.w800, fontSize: 12))),
           Expanded(child: _conversations.isEmpty ? const Center(child: Text('لا توجد محادثات سابقة', style: TextStyle(color: appMuted))) : ListView.builder(itemCount: _conversations.length, itemBuilder: (context, index) {
