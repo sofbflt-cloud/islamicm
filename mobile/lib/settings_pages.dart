@@ -53,18 +53,18 @@ class SettingsPage extends StatelessWidget {
                 style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52), side: BorderSide(color: Colors.redAccent.withOpacity(.25)), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17))),
               ),
               const SizedBox(height: 20),
-              const Center(child: Text('مسلم | م · إصدار 1.2.0', style: TextStyle(color: appMuted, fontSize: 11))),
+              const Center(child: Text('مسلم | م · إصدار 1.3.0', style: TextStyle(color: appMuted, fontSize: 11))),
             ],
           ),
         ),
       );
 
-  Widget _group(BuildContext context, String title, List<Widget> children) => Padding(padding: const EdgeInsets.only(bottom: 20), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Padding(padding: const EdgeInsets.fromLTRB(8, 3, 8, 9), child: Text(title, style: const TextStyle(color: appMuted, fontSize: 13, fontWeight: FontWeight.w800))), Container(decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(21), border: Border.all(color: Theme.of(context).dividerColor.withOpacity(.7))), child: Column(children: children))]));
+  Widget _group(BuildContext context, String title, List<Widget> children) => Padding(padding: const EdgeInsets.only(bottom: 20), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Padding(padding: const EdgeInsets.fromLTRB(8, 3, 8, 9), child: Text(title, style: const TextStyle(color: appMuted, fontSize: 14, fontWeight: FontWeight.w800))), Container(decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(21), border: Border.all(color: Theme.of(context).dividerColor.withOpacity(.7))), child: Column(children: children))]));
 
   Widget _item(BuildContext context, IconData icon, String title, String subtitle, VoidCallback onTap) => ListTile(
         leading: Container(width: 42, height: 42, decoration: BoxDecoration(color: Theme.of(context).colorScheme.primary.withOpacity(.09), borderRadius: BorderRadius.circular(14)), child: Icon(icon, size: 21)),
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
-        subtitle: Text(subtitle, style: const TextStyle(color: appMuted, fontSize: 11)),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+        subtitle: Text(subtitle, style: const TextStyle(color: appMuted, fontSize: 13, height: 1.45, fontWeight: FontWeight.w500)),
         trailing: const Icon(Icons.chevron_left, color: appMuted),
         onTap: onTap,
       );
