@@ -463,6 +463,32 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
                       Text('Apache-2.0', style: TextStyle(fontSize: 12, color: const Color(0xFF9B9BA2))),
                     ],
                   ),
+                  if (_modelBusy && downloaded) ...[
+                    const SizedBox(height: 18),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'تحميل النموذج إلى ذاكرة الهاتف',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                        ),
+                        Text(
+                          (_loadProgress * 100).round().toString() + '%',
+                          style: const TextStyle(fontSize: 12, color: Color(0xFF9B9BA2), fontWeight: FontWeight.w700),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 9),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(20),
+                      child: LinearProgressIndicator(
+                        value: _loadProgress <= 0 ? null : _loadProgress,
+                        minHeight: 6,
+                        backgroundColor: const Color(0xFF222225),
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
                   if (downloading) ...[
                     const SizedBox(height: 18),
                     Row(
