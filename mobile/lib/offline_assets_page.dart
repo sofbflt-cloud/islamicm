@@ -49,6 +49,8 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
     final databases = await library.indexedDatabaseCount;
     final tables = await library.indexedTableCount;
     final narrators = await library.indexedNarratorCount;
+    await model.initializeBackgroundDownloads();
+    await model.refreshDownloadState();
     final downloaded = await model.isDownloaded;
     final loaded = await model.isLoaded;
     if (!mounted) return;
@@ -128,23 +130,17 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
 
   Future<void> _downloadModel() async {
     setState(() {
-      _modelBusy = true;
-      _modelProgress = 0;
       _error = null;
-      _message = 'جارٍ تنزيل نموذج الذكاء الاصطناعي إلى مساحة التطبيق الخاصة…';
+      _message = 'سيبدأ التنزيل في الخلفية. يمكنك مغادرة هذه الشاشة أو الرجوع إلى المحادثة؛ سيبقى التقدم محفوظاً.';
     });
     try {
-      await OfflineModelService.instance.download(
-        onProgress: (value) {
-          if (mounted) setState(() => _modelProgress = value);
-        },
-      );
+      await OfflineModelService.instance.download();
       await _refresh();
-      if (mounted) setState(() => _message = 'اكتمل تنزيل النموذج والتحقق من ملف GGUF.');
+      if (mounted) {
+        setState(() => _message = 'بدأ تنزيل النموذج في الخلفية. ستظهر نسبة التقدم هنا عند العودة.');
+      }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
-    } finally {
-      if (mounted) setState(() => _modelBusy = false);
     }
   }
 
@@ -247,7 +243,7 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
               _libraryCard(context),
               const SizedBox(height: 14),
               _modelCard(context),
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
               _offlineNotes(context),
               if (_message != null) ...[
                 const SizedBox(height: 12),
@@ -264,7 +260,7 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
 
   Widget _introCard(BuildContext context) => Card(
         child: Padding(
-          padding: const EdgeInsets.all(17),
+          padding: const EdgeInsets.all(15),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -400,71 +396,172 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
         ),
       );
 
-  Widget _modelCard(BuildContext context) => Card(
-        child: Padding(
-          padding: const EdgeInsets.all(17),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(children: [
-                const Icon(Icons.memory_rounded, size: 25),
-                const SizedBox(width: 9),
-                const Expanded(child: Text('نموذج ذكاء اصطناعي محلي', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900))),
-                _statePill(_modelLoaded ? 'يعمل' : (_modelDownloaded ? 'منزّل' : 'غير مثبت'), _modelLoaded || _modelDownloaded),
-              ]),
-              const SizedBox(height: 9),
-              const Text('Qwen3-1.7B · GGUF · Q4_K_M', style: TextStyle(fontWeight: FontWeight.w800)),
-              const SizedBox(height: 6),
-              const Text('حجم الملف نحو 1.28GB. يتم تشغيله على الهاتف عبر llama.cpp، ويُنزل مرة واحدة إلى مساحة التطبيق الخاصة.', style: TextStyle(height: 1.65, color: Colors.grey)),
-              const SizedBox(height: 8),
-              const Text('المصدر: Hugging Face · الترخيص: Apache-2.0', style: TextStyle(fontSize: 12, color: Colors.grey)),
-              if (_modelBusy) ...[
-                const SizedBox(height: 13),
-                Text(_modelDownloaded ? 'تحميل الذاكرة: ' + (_loadProgress * 100).toStringAsFixed(0) + '%' : 'التنزيل: ' + (_modelProgress * 100).toStringAsFixed(0) + '%'),
-                LinearProgressIndicator(value: _modelDownloaded ? _loadProgress : _modelProgress),
-              ],
-              const SizedBox(height: 13),
-              if (!_modelDownloaded)
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed: _modelBusy ? null : _downloadModel,
-                    icon: const Icon(Icons.download_rounded),
-                    label: Text(_modelBusy ? 'جارٍ تنزيل النموذج…' : 'تنزيل النموذج المحلي'),
+  Widget _modelCard(BuildContext context) => ValueListenableBuilder<OfflineModelDownloadState>(
+        valueListenable: OfflineModelService.instance.downloadState,
+        builder: (context, transfer, _) {
+          final downloaded = _modelDownloaded || transfer.downloaded;
+          final downloading = transfer.isActive;
+          final ready = _modelLoaded || downloaded;
+          final percent = (transfer.progress * 100).round();
+          final statusLabel = _modelLoaded
+              ? 'يعمل'
+              : downloaded
+                  ? 'جاهز للتشغيل'
+                  : downloading
+                      ? 'قيد التنزيل'
+                      : transfer.error != null
+                          ? 'يحتاج إعادة المحاولة'
+                          : 'غير مثبت';
+
+          return Card(
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: appPanel2,
+                          borderRadius: BorderRadius.circular(13),
+                        ),
+                        child: const Icon(Icons.memory_rounded, size: 21),
+                      ),
+                      const SizedBox(width: 11),
+                      const Expanded(
+                        child: Text(
+                          'الذكاء الاصطناعي المحلي',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      _statePill(statusLabel, ready),
+                    ],
                   ),
-                )
-              else if (!_modelLoaded)
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed: _modelBusy ? null : _loadModel,
-                    icon: const Icon(Icons.play_arrow_rounded),
-                    label: Text(_modelBusy ? 'جارٍ تشغيل النموذج…' : 'تحميل النموذج إلى الذاكرة وتشغيله'),
+                  const SizedBox(height: 17),
+                  const Text(
+                    'Qwen3 · 1.7B · Q4_K_M',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
                   ),
-                )
-              else
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed: _modelBusy ? null : _unloadModel,
-                    icon: const Icon(Icons.pause_rounded),
-                    label: const Text('إيقاف النموذج وتحرير الذاكرة'),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'نموذج لغوي يعمل على الهاتف دون اتصال. يُنزّل مرة واحدة ويُحفظ داخل مساحة التطبيق الخاصة.',
+                    style: TextStyle(fontSize: 13, height: 1.6, color: appMuted),
                   ),
-                ),
-              if (_modelDownloaded)
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: _modelBusy ? null : _deleteModel,
-                    icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
-                    label: const Text('حذف ملف النموذج', style: TextStyle(color: Colors.redAccent)),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: const [
+                      Icon(Icons.storage_rounded, size: 15, color: appMuted),
+                      SizedBox(width: 6),
+                      Text('1.28 GB', style: TextStyle(fontSize: 12, color: appMuted, fontWeight: FontWeight.w600)),
+                      SizedBox(width: 13),
+                      Icon(Icons.verified_outlined, size: 15, color: appMuted),
+                      SizedBox(width: 6),
+                      Text('Apache-2.0', style: TextStyle(fontSize: 12, color: appMuted)),
+                    ],
                   ),
-                ),
-              const SizedBox(height: 4),
-              const Text('النموذج النصي المحلي لا يحلل الصور حالياً. تحليل الصور يحتاج وضع الإنترنت.', style: TextStyle(fontSize: 12, color: Colors.grey)),
-            ],
-          ),
-        ),
+                  if (downloading) ...[
+                    const SizedBox(height: 18),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          transfer.isPaused ? 'متوقف مؤقتاً وسيستأنف تلقائياً' : 'التنزيل مستمر في الخلفية',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                        ),
+                        Text(
+                          percent.toString() + '%',
+                          style: const TextStyle(fontSize: 12, color: appMuted, fontWeight: FontWeight.w700),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 9),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(20),
+                      child: LinearProgressIndicator(
+                        value: transfer.progress <= 0 ? null : transfer.progress,
+                        minHeight: 6,
+                        backgroundColor: appPanel2,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'يمكنك العودة إلى المحادثة أو مغادرة الصفحة. سيظل مدير التنزيل يتابع المهمة ويستعيد حالتها عند فتح التطبيق مجدداً.',
+                      style: TextStyle(fontSize: 11, height: 1.55, color: appMuted),
+                    ),
+                  ],
+                  if (transfer.error != null && !downloading) ...[
+                    const SizedBox(height: 14),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF241719),
+                        borderRadius: BorderRadius.circular(13),
+                        border: Border.all(color: const Color(0xFF503033), width: .7),
+                      ),
+                      child: Text(
+                        transfer.error!,
+                        style: const TextStyle(fontSize: 12, height: 1.5, color: Color(0xFFE7A5A8)),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  if (!downloaded)
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: downloading || _modelBusy ? null : _downloadModel,
+                        icon: Icon(downloading ? Icons.downloading_rounded : Icons.download_rounded),
+                        label: Text(
+                          downloading
+                              ? 'التنزيل مستمر في الخلفية'
+                              : transfer.error != null
+                                  ? 'إعادة محاولة التنزيل'
+                                  : 'تنزيل النموذج المحلي',
+                        ),
+                      ),
+                    )
+                  else if (!_modelLoaded)
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: _modelBusy ? null : _loadModel,
+                        icon: const Icon(Icons.play_arrow_rounded),
+                        label: Text(_modelBusy ? 'جارٍ تجهيز النموذج…' : 'تشغيل النموذج على الجهاز'),
+                      ),
+                    )
+                  else
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: _modelBusy ? null : _unloadModel,
+                        icon: const Icon(Icons.pause_rounded),
+                        label: const Text('إيقاف النموذج وتحرير الذاكرة'),
+                      ),
+                    ),
+                  if (downloaded)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: _modelBusy ? null : _deleteModel,
+                        icon: const Icon(Icons.delete_outline_rounded, size: 18, color: appMuted),
+                        label: const Text('حذف النموذج من الجهاز', style: TextStyle(color: appMuted, fontSize: 12)),
+                      ),
+                    ),
+                  const SizedBox(height: 2),
+                  const Text(
+                    'النموذج المحلي نصّي ولا يحلل الصور حالياً. تحليل الصور يحتاج وضع الإنترنت.',
+                    style: TextStyle(fontSize: 11, height: 1.5, color: appMuted),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       );
 
   Widget _offlineNotes(BuildContext context) => Card(
