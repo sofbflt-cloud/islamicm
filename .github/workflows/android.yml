@@ -105,6 +105,15 @@ jobs:
               -noprompt
           fi
           chmod 600 "$HOME/.android/debug.keystore"
+          # Gradle/Android SDK on the CI runner resolves the debug keystore
+          # under ~/.config/.android, not ~/.android. Copy the same cached
+          # key there so the registered OAuth SHA-1 is the APK signing SHA-1.
+          mkdir -p "$HOME/.config/.android"
+          install -m 600 "$HOME/.android/debug.keystore" "$HOME/.config/.android/debug.keystore"
+          cached_sha1="$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | awk '/SHA1:/{print $2; exit}')"
+          gradle_sha1="$(keytool -list -v -keystore "$HOME/.config/.android/debug.keystore" -storepass android -alias androiddebugkey | awk '/SHA1:/{print $2; exit}')"
+          test -n "$cached_sha1" && test "$cached_sha1" = "$gradle_sha1"
+          echo "Verified Gradle keystore matches cached OAuth keystore: $gradle_sha1"
       - name: Print Android debug certificate fingerprint
         run: keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | tee "$GITHUB_WORKSPACE/android-signing-fingerprint.txt"
       - name: Upload Android debug fingerprint
@@ -134,7 +143,13 @@ jobs:
         run: python3 scripts/configure_android.py
       - name: Print Android signing fingerprints
         working-directory: mobile/android
-        run: ./gradlew signingReport | tee "$GITHUB_WORKSPACE/android-signing-report.txt"
+        run: |
+          ./gradlew signingReport | tee "$GITHUB_WORKSPACE/android-signing-report.txt"
+          if grep -q "Error: Missing keystore" "$GITHUB_WORKSPACE/android-signing-report.txt"; then
+            echo "Gradle cannot find the registered Android signing key."
+            exit 1
+          fi
+          grep -q "SHA1:" "$GITHUB_WORKSPACE/android-signing-report.txt"
       - name: Upload Android signing report
         uses: actions/upload-artifact@v4
         with:
@@ -165,6 +180,28 @@ jobs:
           flutter build apk --release
           --target-platform android-arm64
           --dart-define=API_BASE_URL=https://qaf-islamic-api.mouhamed-support.workers.dev
+      - name: Verify APK signature matches Google OAuth SHA-1
+        run: |
+          APK="mobile/build/app/outputs/flutter-apk/app-release.apk"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee android-apk-signing.txt
+          expected_sha1="$(keytool -list -v -keystore "$HOME/.config/.android/debug.keystore" -storepass android -alias androiddebugkey | awk '/SHA1:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          actual_sha1="$(awk -F': ' '/Signer #1 certificate SHA-1 digest:/{print $2; exit}' android-apk-signing.txt | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          test -n "$actual_sha1"
+          if [ "$actual_sha1" != "$expected_sha1" ]; then
+            echo "APK signature SHA-1 does not match the Google OAuth signing key."
+            echo "Expected: $expected_sha1"
+            echo "Actual:   $actual_sha1"
+            exit 1
+          fi
+          echo "Verified: APK signature SHA-1 matches the Android OAuth certificate."
+      - name: Upload APK signing verification
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk-signing-verification
+          path: android-apk-signing.txt
+          retention-days: 30
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
