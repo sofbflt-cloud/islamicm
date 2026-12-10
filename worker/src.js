@@ -1585,6 +1585,23 @@ export class QafUserData extends DurableObject {
     return { reported: true };
   }
 
+  deleteCommunityUserData(userId) {
+    const posts = this.ctx.storage.sql.exec('SELECT id FROM community_posts WHERE author_id = ?', userId).toArray();
+    for (const item of posts) {
+      this.ctx.storage.sql.exec('DELETE FROM community_comments WHERE post_id = ?', item.id);
+      this.ctx.storage.sql.exec('DELETE FROM community_likes WHERE post_id = ?', item.id);
+      this.ctx.storage.sql.exec('DELETE FROM community_saved_posts WHERE post_id = ?', item.id);
+      this.ctx.storage.sql.exec('DELETE FROM community_reports WHERE post_id = ?', item.id);
+      this.ctx.storage.sql.exec('DELETE FROM community_posts WHERE id = ?', item.id);
+    }
+    this.ctx.storage.sql.exec('DELETE FROM community_comments WHERE author_id = ?', userId);
+    this.ctx.storage.sql.exec('DELETE FROM community_likes WHERE user_id = ?', userId);
+    this.ctx.storage.sql.exec('DELETE FROM community_saved_posts WHERE user_id = ?', userId);
+    this.ctx.storage.sql.exec('DELETE FROM community_reports WHERE reporter_id = ?', userId);
+    this.ctx.storage.sql.exec('DELETE FROM community_follows WHERE follower_id = ? OR following_id = ?', userId, userId);
+    return { deleted_posts: posts.length };
+  }
+
   listSavedCommunityPosts(userId, limit = 30) {
     const ids = this.ctx.storage.sql.exec(
       'SELECT post_id FROM community_saved_posts WHERE user_id = ? ORDER BY created_at DESC LIMIT ?',
@@ -1863,8 +1880,9 @@ async function runAiDiagnostics(env) {
   if (request.method === 'POST' && path === '/api/auth/logout') { await auth.logout(token); return json({ ok: true }); }
   if (request.method === 'DELETE' && path === '/api/auth/account') {
     await data.erase();
+    await community.deleteCommunityUserData(user.id);
     await auth.deleteAccount(user.id);
-    return json({ ok: true, message: 'تم حذف الحساب وبياناته من مساحة التخزين الأساسية.' });
+    return json({ ok: true, message: 'تم حذف الحساب ومحادثاته ومحتواه الاجتماعي وبياناته المرتبطة به.' });
   }
   if (request.method === 'GET' && path === '/api/me') return json({ ok: true, user, preferences: data.getPreferences() });
   if (request.method === 'GET' && path === '/api/config') {
