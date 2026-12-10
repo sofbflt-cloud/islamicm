@@ -113,26 +113,64 @@ function statusResult(result) {
 }
 
 /** Send transactional email over a TLS SMTP connection to Gmail port 465. */
+function smtpFailureCode(error) {
+  const message = String(error?.message || '');
+  const match = message.match(/^SMTP_(\\d{3})$/);
+  if (match) {
+    const code = Number(match[1]);
+    if (code === 534 || code === 535) return 'SMTP_AUTH_FAILED';
+    if ([421, 450, 451, 452, 454].includes(code)) return 'SMTP_TEMPORARY_FAILURE';
+    if ([550, 551, 552, 553].includes(code)) return 'SMTP_RECIPIENT_REJECTED';
+  }
+  if (message.startsWith('SMTP_')) return message;
+  return 'SMTP_CONNECTION_FAILED';
+}
+
+function otpDeliveryMessage(error, fallback) {
+  switch (String(error?.message || '')) {
+    case 'SMTP_AUTH_FAILED':
+      return 'رفض Gmail تسجيل الدخول. تأكد أن SMTP_USER هو عنوان حساب Gmail الصحيح، وأن SMTP_APP_PASSWORD كلمة مرور تطبيق صالحة من 16 حرفاً. المسافات بين مجموعات كلمة المرور مقبولة.';
+    case 'SMTP_APP_PASSWORD_INVALID':
+      return 'تنسيق كلمة مرور تطبيق Gmail غير صحيح؛ يجب أن تحتوي 16 حرفاً بعد حذف المسافات.';
+    case 'SMTP_USER_INVALID':
+      return 'عنوان SMTP_USER غير صالح. استخدم عنوان البريد الكامل لحساب Gmail المرسل.';
+    case 'SMTP_CONNECTION_FAILED':
+      return 'تعذر الاتصال بخادم Gmail لإرسال الرمز. حاول مجدداً بعد قليل.';
+    case 'SMTP_TEMPORARY_FAILURE':
+      return 'خادم Gmail رفض الإرسال مؤقتاً. حاول مجدداً بعد دقائق.';
+    case 'SMTP_RECIPIENT_REJECTED':
+      return 'رفض Gmail عنوان البريد المستلم. تحقق من كتابة البريد الإلكتروني.';
+    default:
+      return fallback;
+  }
+}
+
 async function sendSmtpEmail(env, to, subject, textBody, htmlBody) {
-  if (!env.SMTP_USER || !env.SMTP_APP_PASSWORD) throw new Error('SMTP_NOT_CONFIGURED');
+  const smtpUser = String(env.SMTP_USER || '').trim();
+  const appPassword = String(env.SMTP_APP_PASSWORD || '').replace(/\\s+/gu, '');
+  if (!smtpUser || !appPassword) throw new Error('SMTP_NOT_CONFIGURED');
+  if (!validateEmail(smtpUser)) throw new Error('SMTP_USER_INVALID');
+  // Google App Passwords contain 16 characters; spaces shown in four groups are presentation only.
+  if (!/^[A-Za-z0-9]{16}$/.test(appPassword)) throw new Error('SMTP_APP_PASSWORD_INVALID');
   if (!validateEmail(to)) throw new Error('SMTP_INVALID_RECIPIENT');
-  const socket = connect({ hostname: 'smtp.gmail.com', port: 465 }, { secureTransport: 'on' });
-  await socket.opened;
-  const reader = socket.readable.getReader();
-  const writer = socket.writable.getWriter();
+
+  let socket;
+  let reader;
+  let writer;
+  let stage = 'connect';
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let buffer = '';
   async function readReply() {
     const lines = [];
     while (true) {
-      while (!buffer.includes('\n')) {
+      while (!buffer.includes('\\n')) {
         const { value, done } = await reader.read();
         if (done) throw new Error('SMTP_CONNECTION_CLOSED');
         buffer += decoder.decode(value, { stream: true });
       }
-      const index = buffer.indexOf('\n');
-      const line = buffer.slice(0, index).replace(/\r$/, '');
+      const index = buffer.indexOf('\\n');
+      const line = buffer.slice(0, index).replace(/\\r$/, '');
       buffer = buffer.slice(index + 1);
       lines.push(line);
       if (line.length >= 4 && line[3] === ' ') break;
@@ -142,36 +180,54 @@ async function sendSmtpEmail(env, to, subject, textBody, htmlBody) {
     return { code, lines };
   }
   async function command(line) {
-    await writer.write(encoder.encode(`${line}\r\n`));
+    await writer.write(encoder.encode(`${line}\\r\\n`));
     return readReply();
   }
+
   try {
+    socket = connect({ hostname: 'smtp.gmail.com', port: 465 }, { secureTransport: 'on' });
+    await socket.opened;
+    reader = socket.readable.getReader();
+    writer = socket.writable.getWriter();
+    stage = 'greeting';
     await readReply();
-    await command(`EHLO ${env.SMTP_EHLO || 'muslim-app'}`);
+    stage = 'ehlo';
+    await command(`EHLO ${String(env.SMTP_EHLO || 'muslim-app').trim()}`);
+    stage = 'authentication';
     await command('AUTH LOGIN');
-    await command(btoa(env.SMTP_USER));
-    await command(btoa(String(env.SMTP_APP_PASSWORD).replace(/\s/g, '')));
-    await command(`MAIL FROM:<${env.SMTP_USER}>`);
+    await command(btoa(smtpUser));
+    await command(btoa(appPassword));
+    stage = 'mail_from';
+    await command(`MAIL FROM:<${smtpUser}>`);
+    stage = 'recipient';
     await command(`RCPT TO:<${to}>`);
+    stage = 'message';
     await command('DATA');
     const boundary = `muslim_${uid().replace(/-/g, '')}`;
     const subjectEncoded = `=?UTF-8?B?${b64(encoder.encode(subject))}?=`;
     const textEncoded = wrapBase64(b64(encoder.encode(textBody)));
     const htmlEncoded = wrapBase64(b64(encoder.encode(htmlBody)));
     const message = [
-      `From: Muslim <${env.SMTP_USER}>`, `To: ${to}`, `Subject: ${subjectEncoded}`,
+      `From: Muslim <${smtpUser}>`, `To: ${to}`, `Subject: ${subjectEncoded}`,
       'MIME-Version: 1.0', `Content-Type: multipart/alternative; boundary="${boundary}"`, '',
       `--${boundary}`, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', textEncoded,
       `--${boundary}`, 'Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', htmlEncoded,
       `--${boundary}--`, '.', ''
-    ].join('\r\n').replace(/\r?\n\./g, '\r\n..');
+    ].join('\\r\\n').replace(/\\r?\\n\\./g, '\\r\\n..');
     await writer.write(encoder.encode(message));
+    stage = 'acceptance';
     await readReply();
+    console.info('SMTP_DELIVERY_ACCEPTED');
+    stage = 'quit';
     await command('QUIT');
+  } catch (error) {
+    const failure = smtpFailureCode(error);
+    console.error('SMTP_DELIVERY_FAILED', JSON.stringify({ stage, failure }));
+    throw new Error(failure);
   } finally {
-    try { await writer.close(); } catch { /* already closed */ }
-    try { await reader.cancel(); } catch { /* already closed */ }
-    try { await socket.close(); } catch { /* already closed */ }
+    try { await writer?.close(); } catch { /* already closed */ }
+    try { await reader?.cancel(); } catch { /* already closed */ }
+    try { await socket?.close(); } catch { /* already closed */ }
   }
 }
 
@@ -524,7 +580,7 @@ export class QafAuth extends DurableObject {
           await this.issueCode(existing, 'verify_email');
           return { status: 202, ok: true, verification_required: true, email_masked: email.replace(/^(.).+(@.*)$/, '$1***$2') };
         } catch (error) {
-          return { status: error.message === 'OTP_RATE_LIMIT' ? 429 : 503, error: error.message === 'OTP_RATE_LIMIT' ? 'تم تجاوز عدد طلبات الرموز. حاول لاحقاً.' : 'تعذر إرسال البريد. تحقق من إعدادات SMTP.' };
+          return { status: error.message === 'OTP_RATE_LIMIT' ? 429 : 503, error: error.message === 'OTP_RATE_LIMIT' ? 'تم تجاوز عدد طلبات الرموز. حاول لاحقاً.' : otpDeliveryMessage(error, 'تعذر إرسال البريد. تحقق من إعدادات SMTP ثم حاول مجدداً.') };
         }
       }
       return { status: 409, error: 'اسم المستخدم أو البريد مستخدم بالفعل.' };
@@ -548,7 +604,7 @@ export class QafAuth extends DurableObject {
     try {
       await this.issueCode({ id, username, email }, 'verify_email');
     } catch (error) {
-      return { status: error.message === 'OTP_RATE_LIMIT' ? 429 : 503, error: error.message === 'OTP_RATE_LIMIT' ? 'تم تجاوز عدد طلبات الرموز. حاول لاحقاً.' : 'تم حفظ الحساب، لكن تعذر إرسال رمز التحقق. أعد الإرسال بعد التحقق من إعداد البريد.' };
+      return { status: error.message === 'OTP_RATE_LIMIT' ? 429 : 503, error: error.message === 'OTP_RATE_LIMIT' ? 'تم تجاوز عدد طلبات الرموز. حاول لاحقاً.' : otpDeliveryMessage(error, 'تم حفظ الحساب، لكن تعذر إرسال رمز التحقق. استخدم خيار إعادة الإرسال بعد تصحيح إعداد البريد.') };
     }
     return { status: 201, ok: true, verification_required: true, email_masked: email.replace(/^(.).+(@.*)$/, '$1***$2') };
   }
@@ -594,7 +650,7 @@ export class QafAuth extends DurableObject {
     if (!user) return { status: 200, ok: true, message: 'إذا كان الحساب موجوداً فسيتم إرسال الرمز.' };
     if (user.verified_at) return { status: 409, error: 'الحساب مفعل بالفعل.' };
     try { await this.issueCode(user, 'verify_email'); return { status: 200, ok: true, message: 'تم إرسال رمز جديد.' }; }
-    catch (error) { return { status: error.message === 'OTP_RATE_LIMIT' ? 429 : 503, error: error.message === 'OTP_RATE_LIMIT' ? 'تم تجاوز عدد طلبات الرموز. حاول لاحقاً.' : 'تعذر إرسال البريد حالياً.' }; }
+    catch (error) { return { status: error.message === 'OTP_RATE_LIMIT' ? 429 : 503, error: error.message === 'OTP_RATE_LIMIT' ? 'تم تجاوز عدد طلبات الرموز. حاول لاحقاً.' : otpDeliveryMessage(error, 'تعذر إرسال البريد حالياً.') }; }
   }
 
   async forgot({ email }) {
