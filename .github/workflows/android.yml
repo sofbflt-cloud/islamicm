@@ -134,10 +134,8 @@ jobs:
         run: flutter create --platforms=android --org com.mouhamed --project-name muslim_ai --no-pub .
       - name: Render black and white application icon assets
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq librsvg2-bin
-          rsvg-convert -w 512 -h 512 mobile/assets/muslim_icon.svg -o mobile/assets/muslim_icon.png
-          rsvg-convert -w 512 -h 512 mobile/assets/muslim_icon_foreground.svg -o mobile/assets/muslim_icon_foreground.png
+          test -s mobile/assets/muslim_icon.png
+          test -s mobile/assets/muslim_icon_foreground.png
           cp mobile/assets/muslim_icon.png mobile/assets/brand_icon.png
       - name: Remove generated starter test for the old template app
         run: rm -f mobile/test/widget_test.dart
