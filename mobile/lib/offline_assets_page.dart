@@ -27,6 +27,8 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
   int _databaseCount = 0;
   int _tableCount = 0;
   int _narratorCount = 0;
+  int _libraryInstalledSizeBytes = 0;
+  DeviceRuntimeStats? _deviceStats;
 
   @override
   void initState() {
@@ -68,6 +70,8 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
       final databases = await library.indexedDatabaseCount;
       final tables = await library.indexedTableCount;
       final narrators = await library.indexedNarratorCount;
+      final installedSize = await library.installedSizeBytes;
+      final deviceStats = await readDeviceRuntimeStats();
       await model.initializeBackgroundDownloads();
       await model.refreshDownloadState();
       final downloaded = await model.isDownloaded;
@@ -78,6 +82,8 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
         _databaseCount = databases;
         _tableCount = tables;
         _narratorCount = narrators;
+        _libraryInstalledSizeBytes = installedSize;
+        _deviceStats = deviceStats;
         _modelDownloaded = downloaded;
         _modelLoaded = loaded;
       });
@@ -104,6 +110,35 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
           const SnackBar(
             content: Text('بدأ تنزيل المكتبة في الخلفية. يمكنك مغادرة الصفحة أو التطبيق.'),
           ),
+        );
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    }
+  }
+
+
+  Future<void> _controlLibrary(Future<bool> Function() action, String label) async {
+    try {
+      final changed = await action();
+      await LocalShamelaLibrary.instance.refreshDownloadState();
+      if (mounted && !changed) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('لم ينفذ النظام ' + label + '. قد لا يدعم مصدر الملف الاستئناف الجزئي.')),
+        );
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    }
+  }
+
+  Future<void> _controlModel(Future<bool> Function() action, String label) async {
+    try {
+      final changed = await action();
+      await OfflineModelService.instance.refreshDownloadState();
+      if (mounted && !changed) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('لم يتم تنفيذ ' + label + '. تحقق من حالة التنزيل ثم حاول مجدداً.')),
         );
       }
     } catch (error) {
@@ -364,6 +399,43 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
                       ],
                     ),
                   ),
+                  if (transfer.expectedBytes != null || transfer.downloadedBytes > 0 || installed) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      'الحجم المتوقع: ' + formatStorageBytes(transfer.expectedBytes),
+                      style: const TextStyle(fontSize: 12, color: Color(0xFFB8B8BD), fontWeight: FontWeight.w600),
+                    ),
+                    if (transfer.downloadedBytes > 0)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          'تم تنزيل: ' + formatStorageBytes(transfer.downloadedBytes) +
+                              (transfer.expectedBytes == null ? '' : ' من ' + formatStorageBytes(transfer.expectedBytes)),
+                          style: const TextStyle(fontSize: 12, color: Color(0xFF9B9BA2)),
+                        ),
+                      ),
+                    if (transfer.networkSpeedMbPerSecond != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          'السرعة: ' + transfer.networkSpeedMbPerSecond!.toStringAsFixed(2) + ' MB/s' +
+                              (transfer.timeRemaining == null ? '' : ' · المتبقي ' + transfer.timeRemaining!.inMinutes.toString() + ' دقيقة'),
+                          style: const TextStyle(fontSize: 12, color: Color(0xFF9B9BA2)),
+                        ),
+                      ),
+                  ],
+                  if (installed) ...[
+                    const SizedBox(height: 7),
+                    Text(
+                      'حجم المكتبة المثبّتة: ' + formatStorageBytes(_libraryInstalledSizeBytes),
+                      style: const TextStyle(fontSize: 12, color: Color(0xFFB8B8BD), fontWeight: FontWeight.w600),
+                    ),
+                    if (_deviceStats != null)
+                      Text(
+                        'المساحة المتبقية في الجهاز: ' + formatStorageBytes(_deviceStats!.availableStorageBytes),
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF9B9BA2)),
+                      ),
+                  ],
                   if (transfer.isActive) ...[
                     const SizedBox(height: 18),
                     Row(
@@ -392,8 +464,39 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
                     ),
                     const SizedBox(height: 8),
                     const Text(
-                      'يمكنك الانتقال إلى المحادثة أو الخروج من التطبيق. تُحفظ المهمة ويستعيد التطبيق حالتها عند فتحه مجدداً.',
+                      'يمكنك مغادرة الصفحة. قد يوقف Android المهمة مؤقتاً وفق قيود الطاقة، ثم يستأنفها إذا سمح مصدر الملف بذلك.',
                       style: TextStyle(color: Color(0xFF9B9BA2), fontSize: 12, height: 1.55),
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        if (!transfer.isPaused)
+                          OutlinedButton.icon(
+                            onPressed: () => _controlLibrary(
+                              LocalShamelaLibrary.instance.pauseDownload,
+                              'الإيقاف المؤقت',
+                            ),
+                            icon: const Icon(Icons.pause_rounded, size: 17),
+                            label: const Text('إيقاف مؤقت'),
+                          )
+                        else
+                          OutlinedButton.icon(
+                            onPressed: () => _controlLibrary(
+                              LocalShamelaLibrary.instance.resumeDownload,
+                              'الاستئناف',
+                            ),
+                            icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                            label: const Text('استئناف'),
+                          ),
+                        TextButton.icon(
+                          onPressed: () => _controlLibrary(
+                            LocalShamelaLibrary.instance.cancelDownload,
+                            'الإلغاء',
+                          ),
+                          icon: const Icon(Icons.close_rounded, size: 17),
+                          label: const Text('إلغاء'),
+                        ),
+                      ],
                     ),
                   ],
                   if (transfer.installing) ...[
@@ -568,17 +671,36 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
                     style: TextStyle(fontSize: 13, height: 1.6, color: const Color(0xFF9B9BA2)),
                   ),
                   const SizedBox(height: 10),
-                  Row(
-                    children: const [
-                      Icon(Icons.storage_rounded, size: 15, color: const Color(0xFF9B9BA2)),
-                      SizedBox(width: 6),
-                      Text('1.28 GB', style: TextStyle(fontSize: 12, color: const Color(0xFF9B9BA2), fontWeight: FontWeight.w600)),
-                      SizedBox(width: 13),
-                      Icon(Icons.verified_outlined, size: 15, color: const Color(0xFF9B9BA2)),
-                      SizedBox(width: 6),
-                      Text('Apache-2.0', style: TextStyle(fontSize: 12, color: const Color(0xFF9B9BA2))),
+                  Wrap(
+                    spacing: 14,
+                    runSpacing: 5,
+                    children: [
+                      Text(
+                        'الحجم المرجعي: ' + OfflineModelService.modelSizeLabel,
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF9B9BA2), fontWeight: FontWeight.w600),
+                      ),
+                      const Text('Apache-2.0', style: TextStyle(fontSize: 12, color: Color(0xFF9B9BA2))),
                     ],
                   ),
+                  if (transfer.expectedBytes != null || transfer.downloadedBytes > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 5),
+                      child: Text(
+                        'حجم الملف حسب الخادم: ' + formatStorageBytes(transfer.expectedBytes) +
+                            (transfer.downloadedBytes > 0
+                                ? ' · تم تنزيل ' + formatStorageBytes(transfer.downloadedBytes)
+                                : ''),
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF9B9BA2)),
+                      ),
+                    ),
+                  if (_deviceStats != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        'المساحة المتبقية: ' + formatStorageBytes(_deviceStats!.availableStorageBytes),
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF9B9BA2)),
+                      ),
+                    ),
                   if (_modelBusy && downloaded) ...[
                     const SizedBox(height: 18),
                     Row(
@@ -607,6 +729,12 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
                   ],
                   if (downloading) ...[
                     const SizedBox(height: 18),
+                    if (transfer.networkSpeedMbPerSecond != null)
+                      Text(
+                        'السرعة: ' + transfer.networkSpeedMbPerSecond!.toStringAsFixed(2) + ' MB/s' +
+                            (transfer.timeRemaining == null ? '' : ' · المتبقي ' + transfer.timeRemaining!.inMinutes.toString() + ' دقيقة'),
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF9B9BA2)),
+                      ),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -636,8 +764,39 @@ class _OfflineAssetsPageState extends State<OfflineAssetsPage> {
                     ),
                     const SizedBox(height: 8),
                     const Text(
-                      'يمكنك العودة إلى المحادثة أو مغادرة الصفحة. سيظل مدير التنزيل يتابع المهمة ويستعيد حالتها عند فتح التطبيق مجدداً.',
-                      style: TextStyle(fontSize: 11, height: 1.55, color: const Color(0xFF9B9BA2)),
+                      'يستمر مدير التنزيل في الخلفية، وقد يوقفه Android مؤقتاً حسب قيود الطاقة أو الشبكة.',
+                      style: TextStyle(fontSize: 11, height: 1.55, color: Color(0xFF9B9BA2)),
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        if (!transfer.isPaused)
+                          OutlinedButton.icon(
+                            onPressed: () => _controlModel(
+                              OfflineModelService.instance.pauseDownload,
+                              'الإيقاف المؤقت',
+                            ),
+                            icon: const Icon(Icons.pause_rounded, size: 17),
+                            label: const Text('إيقاف مؤقت'),
+                          )
+                        else
+                          OutlinedButton.icon(
+                            onPressed: () => _controlModel(
+                              OfflineModelService.instance.resumeDownload,
+                              'الاستئناف',
+                            ),
+                            icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                            label: const Text('استئناف'),
+                          ),
+                        TextButton.icon(
+                          onPressed: () => _controlModel(
+                            OfflineModelService.instance.cancelDownload,
+                            'الإلغاء',
+                          ),
+                          icon: const Icon(Icons.close_rounded, size: 17),
+                          label: const Text('إلغاء'),
+                        ),
+                      ],
                     ),
                   ],
                   if (transfer.error != null && !downloading) ...[
