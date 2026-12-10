@@ -212,7 +212,7 @@ class LocalShamelaLibrary {
 
     final cleanUrl = await _resolveArchiveUrl(inputUrl);
     final support = await _supportDirectory();
-    final downloadDirectory = Directory(p.join(support.path, 'downloads'));
+    final downloadDirectory = Directory(p.join(support.path, 'muslim', 'downloads'));
     await downloadDirectory.create(recursive: true);
 
     final task = DownloadTask(
@@ -455,7 +455,7 @@ class LocalShamelaLibrary {
           title: 'ترجمة الراوي: ' + title,
           text: _formatNarratorRecord(row),
           databaseName: 'بيانات الرواة — S1.db',
-          page: death.isEmpty ? null : 'الوفاة ' + death + هـ,
+          page: death.isEmpty ? null : 'الوفاة ' + death + ' هـ',
         );
       }).toList();
     } catch (_) {
