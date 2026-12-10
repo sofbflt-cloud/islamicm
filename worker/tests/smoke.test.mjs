@@ -600,8 +600,14 @@ test('community Durable Object exposes the complete MVP operation surface', () =
 });
 
 test('community feed is protected and returns posts for an authenticated viewer', async () => {
-  const responseUnauthorized = await request('/api/community/posts');
-  assert.equal(responseUnauthorized.status, 503); // bindings are intentionally absent
+  const responseUnauthorized = await request('/api/community/posts', {
+    headers: { authorization: 'Bearer invalid-session' }
+  }, {
+    JWT_SECRET: 'test-secret',
+    AUTH: { getByName: () => ({ authenticate: async () => null }) },
+    USER_DATA: { getByName: () => ({}) }
+  });
+  assert.equal(responseUnauthorized.status, 401);
 
   const calls = [];
   const community = {
