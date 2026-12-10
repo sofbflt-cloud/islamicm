@@ -1074,10 +1074,13 @@ export class QafUserData extends DurableObject {
         custom_instructions TEXT NOT NULL DEFAULT '', haptics INTEGER NOT NULL DEFAULT 1,
         invite_name TEXT NOT NULL DEFAULT '', invite_theme TEXT NOT NULL DEFAULT 'midnight',
         invite_title TEXT NOT NULL DEFAULT 'رفيقك في المعرفة الإسلامية', invite_message TEXT NOT NULL DEFAULT 'شارك النور والمعرفة مع من تحب.',
-        mcp_servers TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL
+        mcp_servers TEXT NOT NULL DEFAULT '[]',
+        profile_display_name TEXT NOT NULL DEFAULT '', profile_avatar_data TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL
       )`);
       for (const [name, declaration] of [
-        ['invite_name', "TEXT NOT NULL DEFAULT ''"], ['invite_theme', "TEXT NOT NULL DEFAULT 'midnight'"], ['invite_title', "TEXT NOT NULL DEFAULT 'رفيقك في المعرفة الإسلامية'"], ['invite_message', "TEXT NOT NULL DEFAULT 'شارك النور والمعرفة مع من تحب.'"], ['mcp_servers', "TEXT NOT NULL DEFAULT '[]'"]
+        ['invite_name', "TEXT NOT NULL DEFAULT ''"], ['invite_theme', "TEXT NOT NULL DEFAULT 'midnight'"], ['invite_title', "TEXT NOT NULL DEFAULT 'رفيقك في المعرفة الإسلامية'"], ['invite_message', "TEXT NOT NULL DEFAULT 'شارك النور والمعرفة مع من تحب.'"], ['mcp_servers', "TEXT NOT NULL DEFAULT '[]'"],
+        ['profile_display_name', "TEXT NOT NULL DEFAULT ''"], ['profile_avatar_data', "TEXT NOT NULL DEFAULT ''"]
       ]) { try { ctx.storage.sql.exec(`ALTER TABLE user_preferences ADD COLUMN ${name} ${declaration}`); } catch { /* already exists */ } }
       ctx.storage.sql.exec('INSERT OR IGNORE INTO user_preferences (id, updated_at) VALUES (1, ?)', nowIso());
       ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS conversations (
@@ -1100,7 +1103,7 @@ export class QafUserData extends DurableObject {
   }
 
   getPreferences() {
-    const row = this.ctx.storage.sql.exec('SELECT language, theme, response_length, custom_instructions, haptics, invite_name, invite_theme, invite_title, invite_message, mcp_servers FROM user_preferences WHERE id = 1').toArray()[0] || {};
+    const row = this.ctx.storage.sql.exec('SELECT language, theme, response_length, custom_instructions, haptics, invite_name, invite_theme, invite_title, invite_message, mcp_servers, profile_display_name, profile_avatar_data FROM user_preferences WHERE id = 1').toArray()[0] || {};
     let servers = [];
     try { servers = JSON.parse(row.mcp_servers || '[]'); } catch { servers = []; }
     return { ...row, mcp_servers: servers };
@@ -1126,11 +1129,21 @@ export class QafUserData extends DurableObject {
       invite_theme: inviteThemes.has(input.invite_theme) ? input.invite_theme : old.invite_theme,
       invite_title: input.invite_title === undefined ? old.invite_title : String(input.invite_title).slice(0, 60),
       invite_message: input.invite_message === undefined ? old.invite_message : String(input.invite_message).slice(0, 140),
-      mcp_servers: mcpServers
+      mcp_servers: mcpServers,
+      profile_display_name: input.profile_display_name === undefined
+        ? (old.profile_display_name || '')
+        : String(input.profile_display_name).trim().replace(/\s+/g, ' ').slice(0, 48),
+      profile_avatar_data: input.profile_avatar_data === undefined
+        ? (old.profile_avatar_data || '')
+        : (typeof input.profile_avatar_data === 'string' &&
+            input.profile_avatar_data.length <= 300000 &&
+            (input.profile_avatar_data === '' || /^[A-Za-z0-9+/]+={0,2}$/.test(input.profile_avatar_data))
+            ? input.profile_avatar_data
+            : (old.profile_avatar_data || ''))
     };
     this.ctx.storage.sql.exec(
-      'UPDATE user_preferences SET language = ?, theme = ?, response_length = ?, custom_instructions = ?, haptics = ?, invite_name = ?, invite_theme = ?, invite_title = ?, invite_message = ?, mcp_servers = ?, updated_at = ? WHERE id = 1',
-      value.language, value.theme, value.response_length, value.custom_instructions, value.haptics, value.invite_name, value.invite_theme, value.invite_title, value.invite_message, JSON.stringify(value.mcp_servers), nowIso()
+      'UPDATE user_preferences SET language = ?, theme = ?, response_length = ?, custom_instructions = ?, haptics = ?, invite_name = ?, invite_theme = ?, invite_title = ?, invite_message = ?, mcp_servers = ?, profile_display_name = ?, profile_avatar_data = ?, updated_at = ? WHERE id = 1',
+      value.language, value.theme, value.response_length, value.custom_instructions, value.haptics, value.invite_name, value.invite_theme, value.invite_title, value.invite_message, JSON.stringify(value.mcp_servers), value.profile_display_name, value.profile_avatar_data, nowIso()
     );
     return value;
   }
