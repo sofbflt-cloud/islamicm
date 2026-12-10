@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api_client.dart';
 import 'main.dart';
 import 'offline_assets_page.dart';
+import 'profile_page.dart';
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key, required this.api, required this.onLogout, required this.onThemeChanged});
@@ -20,14 +22,13 @@ class SettingsPage extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(15, 10, 15, 28),
             children: [
               _group(context, 'الحساب', [
-                _item(context, Icons.person_outline, 'الملف الشخصي', 'بيانات الحساب والدعوات', () => Navigator.push(context, MaterialPageRoute(builder: (_) => ProfileShortcutPage(api: api, onLogout: onLogout)))),
+                _item(context, Icons.person_outline, 'الملف الشخصي', 'الاسم والصورة وإعدادات الحساب', () => Navigator.push(context, MaterialPageRoute(builder: (_) => ProfilePage(api: api, onLogout: onLogout)))),
               ]),
               _group(context, 'التخصيص', [
                 _item(context, Icons.tune_rounded, 'تعليمات المساعد وطول الإجابة', 'خصّص أسلوب الرد وطوله', () => Navigator.push(context, MaterialPageRoute(builder: (_) => PreferencesPage(api: api, onThemeChanged: onThemeChanged)))),
                 _item(context, Icons.language_rounded, 'لغة الرد', 'العربية والإنجليزية والفرنسية', () => Navigator.push(context, MaterialPageRoute(builder: (_) => PreferencesPage(api: api, onThemeChanged: onThemeChanged)))),
               ]),
               _group(context, 'خدمات التطبيق', [
-                _item(context, Icons.health_and_safety_outlined, 'فحص اتصال الذكاء الاصطناعي', 'اختبار OpenAI ومكتبة قاف وWorkers AI', () => Navigator.push(context, MaterialPageRoute(builder: (_) => ApiStatusPage(api: api)))),
                 _item(context, Icons.offline_bolt_rounded, 'المحتوى دون اتصال', 'إدارة المكتبة المحلية على هذا الجهاز', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OfflineAssetsPage()))),
               ]),
               _group(context, 'المعرفة والمصادر', [
@@ -35,7 +36,8 @@ class SettingsPage extends StatelessWidget {
                 _item(context, Icons.rate_review_outlined, 'إرسال ملاحظة', 'ساعدنا على تحسين جودة الإجابات', () => Navigator.push(context, MaterialPageRoute(builder: (_) => FeedbackPage(api: api)))),
               ]),
               _group(context, 'عن التطبيق', [
-                _item(context, Icons.info_outline, 'عن مسلم', 'الهوية وروابط المطور', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AboutPage()))),
+                _item(context, Icons.info_outline, 'هوية التطبيق', 'رسالة التطبيق وإصداره', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AboutPage()))),
+                _item(context, Icons.code_rounded, 'هوية المطوّر', 'قنوات التواصل والحسابات الرسمية', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DeveloperIdentityPage()))),
                 _item(context, Icons.privacy_tip_outlined, 'سياسة الخصوصية', 'كيف نتعامل مع بياناتك', () => _open(context, api, '/privacy', 'سياسة الخصوصية')),
                 _item(context, Icons.gavel_outlined, 'شروط الاستخدام', 'الأحكام والضوابط', () => _open(context, api, '/terms', 'شروط الاستخدام')),
                 _item(context, Icons.mail_outline, 'التواصل والدعم', 'mouhamed.support@gmail.com', () => launchUrl(Uri.parse('mailto:mouhamed.support@gmail.com'))),
@@ -71,17 +73,6 @@ class SettingsPage extends StatelessWidget {
     final url = Uri.parse('${api.baseUrl}$path');
     await Navigator.push(context, MaterialPageRoute(builder: (_) => HostedDocumentPage(url: url, title: title)));
   }
-}
-
-class ProfileShortcutPage extends StatelessWidget {
-  const ProfileShortcutPage({super.key, required this.api, required this.onLogout});
-  final ApiClient api; final VoidCallback onLogout;
-  @override
-  Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(appBar: AppBar(title: const Text('الملف الشخصي')), body: FutureBuilder<Map<String, dynamic>>(future: api.me(), builder: (context, snapshot) {
-    final user = snapshot.data?['user'];
-    if (snapshot.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
-    return ListView(padding: const EdgeInsets.all(20), children: [const CircleAvatar(radius: 42, child: Icon(Icons.person_outline, size: 40)), const SizedBox(height: 16), Center(child: Text(user is Map ? user['username']?.toString() ?? 'مسلم' : 'مسلم', style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900))), Center(child: Text(user is Map ? user['email']?.toString() ?? '' : '', style: const TextStyle(color: appMuted))), const SizedBox(height: 20), ListTile(leading: const Icon(Icons.card_giftcard), title: const Text('الدعوات'), subtitle: Text('عدد الدعوات: ${user is Map ? user['referral_count'] ?? 0 : 0}')), ListTile(leading: const Icon(Icons.mail_outline), title: const Text('الدعم'), subtitle: const Text('mouhamed.support@gmail.com'), onTap: () => launchUrl(Uri.parse('mailto:mouhamed.support@gmail.com'))), ListTile(leading: const Icon(Icons.delete_sweep_outlined, color: Colors.redAccent), title: const Text('مسح سجل المحادثات', style: TextStyle(color: Colors.redAccent)), onTap: () async { final yes = await showDialog<bool>(context: context, builder: (context) => AlertDialog(title: const Text('مسح سجل المحادثات؟'), content: const Text('سيتم حذف جميع المحادثات والرسائل المحفوظة في حسابك. لن يتم حذف الحساب أو إعداداتك.'), actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('مسح السجل'))])); if (yes == true) { try { await api.clearHistory(); if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم مسح سجل المحادثات.'))); } catch (error) { if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString()))); } } }), ListTile(leading: const Icon(Icons.delete_outline, color: Colors.redAccent), title: const Text('حذف الحساب', style: TextStyle(color: Colors.redAccent)), onTap: () async { final yes = await showDialog<bool>(context: context, builder: (context) => AlertDialog(title: const Text('حذف الحساب؟'), content: const Text('سيتم حذف حسابك وبياناتك الأساسية. لا يمكن التراجع.'), actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('حذف'))])); if (yes == true) { await api.deleteAccount(); onLogout(); if (context.mounted) Navigator.pop(context); } })]);
-  })));
 }
 
 class PreferencesPage extends StatefulWidget {
@@ -141,104 +132,6 @@ class _PreferencesPageState extends State<PreferencesPage> {
   Widget _select(String title, String value, Map<String, String> options, ValueChanged<String> onChanged) => Card(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 8), child: Row(children: [Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w700))), DropdownButton<String>(value: options.containsKey(value) ? value : options.keys.first, underline: const SizedBox(), items: options.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value))).toList(), onChanged: (v) { if (v != null) onChanged(v); })])));
 }
 
-class ApiStatusPage extends StatefulWidget {
-  const ApiStatusPage({super.key, required this.api});
-  final ApiClient api;
-  @override
-  State<ApiStatusPage> createState() => _ApiStatusPageState();
-}
-
-class _ApiStatusPageState extends State<ApiStatusPage> {
-  Map<String, dynamic>? _diagnostics;
-  bool _testing = false;
-  String? _error;
-
-  Future<void> _test() async {
-    if (_testing) return;
-    setState(() { _testing = true; _error = null; });
-    try {
-      final result = await widget.api.aiDiagnostics();
-      final value = result['diagnostics'];
-      if (mounted) {
-        setState(() => _diagnostics = value is Map
-            ? Map<String, dynamic>.from(value)
-            : <String, dynamic>{});
-      }
-    } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
-    } finally {
-      if (mounted) setState(() => _testing = false);
-    }
-  }
-
-  @override
-  void initState() { super.initState(); _test(); }
-
-  @override
-  Widget build(BuildContext context) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: Scaffold(
-          appBar: AppBar(
-            title: const Text('فحص اتصال الذكاء الاصطناعي'),
-            actions: [IconButton(onPressed: _testing ? null : _test, tooltip: 'إعادة الاختبار', icon: const Icon(Icons.refresh_rounded))],
-          ),
-          body: ListView(
-            padding: const EdgeInsets.all(18),
-            children: [
-              const Text('يختبر التطبيق اتصال الخدمات من الخادم مباشرة. لا تُعرض مفاتيح API أو تُرسل إلى الهاتف.', style: TextStyle(color: appMuted, height: 1.7)),
-              const SizedBox(height: 16),
-              if (_testing) const Padding(
-                padding: EdgeInsets.symmetric(vertical: 22),
-                child: Column(children: [
-                  CircularProgressIndicator(color: Colors.white),
-                  SizedBox(height: 12),
-                  Text('جارٍ اختبار الاتصالات…', style: TextStyle(color: appMuted)),
-                ]),
-              ),
-              if (_error != null) _diagnosticCard('نتيجة الاختبار', {'status': 'error', 'message': _error}),
-              if (_diagnostics != null) ...[
-                _diagnosticCard('OpenAI', _diagnostics!['openai']),
-                _diagnosticCard('مكتبة قاف', _diagnostics!['qaf']),
-                _diagnosticCard('Cloudflare Workers AI', _diagnostics!['workers_ai']),
-                const SizedBox(height: 8),
-                const Text('إذا فشل مزوّد، يستمر التطبيق باستخدام مزوّد احتياطي متاح. أرسل تقرير هذه الشاشة للدعم عند الحاجة، ولا ترسل مفاتيح API.', style: TextStyle(color: appMuted, fontSize: 12, height: 1.65)),
-              ],
-              const SizedBox(height: 14),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: _testing ? null : _test,
-                  icon: const Icon(Icons.wifi_tethering_rounded),
-                  label: Text(_testing ? 'جارٍ الاختبار…' : 'اختبار الاتصالات الآن'),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-
-  Widget _diagnosticCard(String title, dynamic raw) {
-    final data = raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
-    final status = data['status']?.toString() ?? 'unknown';
-    final ok = status == 'connected';
-    final seconds = data['latency_ms'] is num ? (data['latency_ms'] as num) / 1000 : null;
-    final detail = data['message']?.toString() ?? data['model']?.toString() ?? 'لم ترد نتيجة واضحة من الخدمة.';
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-        leading: Icon(ok ? Icons.check_circle_rounded : Icons.error_outline_rounded, color: ok ? Colors.white : appMuted, size: 26),
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
-        subtitle: Text(
-          '$detail${seconds == null ? '' : '\nزمن الاستجابة: ${seconds.toStringAsFixed(2)} ثانية'}',
-          style: const TextStyle(color: appMuted, height: 1.55, fontSize: 12),
-        ),
-        trailing: Text(ok ? 'متصل' : status == 'not_configured' ? 'غير مهيأ' : 'تعذّر', style: TextStyle(color: ok ? Colors.white : appMuted, fontWeight: FontWeight.w800, fontSize: 11)),
-      ),
-    );
-  }
-}
-
 class SourcesPage extends StatefulWidget {
   const SourcesPage({super.key, required this.api});
   final ApiClient api;
@@ -276,8 +169,56 @@ class _FeedbackPageState extends State<FeedbackPage> {
 
 class AboutPage extends StatelessWidget {
   const AboutPage({super.key});
+
   @override
-  Widget build(BuildContext context) => Directionality(textDirection: TextDirection.rtl, child: Scaffold(appBar: AppBar(title: const Text('عن مسلم')), body: ListView(padding: const EdgeInsets.all(22), children: [const SizedBox(height: 15), const Center(child: MuslimMark(size: 78)), const SizedBox(height: 16), const Center(child: Text('مسلم | م', style: TextStyle(fontSize: 27, fontWeight: FontWeight.w900))), const Center(child: Text('مساعدك الإسلامي الذكي', style: TextStyle(color: appMuted))), const SizedBox(height: 24), const Card(child: Padding(padding: EdgeInsets.all(18), child: Text('منصة عربية للمحادثة والبحث في الموضوعات الإسلامية، مع اهتمام بإظهار المراجع والتنبيه إلى التحقق من المسائل الشرعية. الإجابات المولدة آلياً ليست بديلاً عن سؤال أهل العلم المؤهلين.', style: TextStyle(height: 1.8)))), const SizedBox(height: 16), const Text('المطور', style: TextStyle(fontWeight: FontWeight.w900)), const ListTile(leading: Icon(Icons.person_outline), title: Text('محمد'), subtitle: Text('@mouhamed_ma')), ListTile(leading: const Icon(Icons.send), title: const Text('قناة المطور على Telegram'), subtitle: const Text('t.me/quran_maa'), onTap: () => launchUrl(Uri.parse('https://t.me/quran_maa'), mode: LaunchMode.externalApplication)), ListTile(leading: const Icon(Icons.camera_alt_outlined), title: const Text('Instagram'), subtitle: const Text('@mohaa_raaa'), onTap: () => launchUrl(Uri.parse('https://www.instagram.com/mohaa_raaa?avpt=MXJ6NzNjbXhndGZsNw=='), mode: LaunchMode.externalApplication)), ListTile(leading: const Icon(Icons.music_note), title: const Text('TikTok'), subtitle: const Text('@moha_maaa'), onTap: () => launchUrl(Uri.parse('https://www.tiktok.com/@moha_maaa'), mode: LaunchMode.externalApplication)), const ListTile(leading: Icon(Icons.email_outlined), title: Text('البريد الإلكتروني'), subtitle: Text('mouhamed.support@gmail.com'))])));
+  Widget build(BuildContext context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          appBar: AppBar(title: const Text('هوية التطبيق')),
+          body: ListView(
+            padding: const EdgeInsets.fromLTRB(22, 26, 22, 32),
+            children: [
+              const Center(child: MuslimMark(size: 82)),
+              const SizedBox(height: 18),
+              Text(
+                'مسلم | م',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.headlineLarge?.copyWith(
+                      fontWeight: FontWeight.w900,
+                    ),
+              ),
+              const SizedBox(height: 7),
+              Text(
+                'مساعدك للمعرفة والبحث الإسلامي',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                      color: appMuted,
+                    ),
+              ),
+              const SizedBox(height: 25),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: Text(
+                    'مسلم تطبيق عربي للمحادثة والبحث في الموضوعات الإسلامية، مع اهتمام بعرض المراجع والتنبيه إلى التحقق من المسائل الشرعية. الإجابات المولدة آلياً أداة مساعدة وليست بديلاً عن الرجوع إلى المصادر الأصلية أو سؤال أهل العلم المؤهلين.',
+                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                          height: 1.8,
+                        ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.verified_user_outlined),
+                  title: const Text('الإصدار'),
+                  subtitle: const Text('1.3.0'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
 }
 
 class HostedDocumentPage extends StatelessWidget {
