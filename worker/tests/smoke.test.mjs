@@ -41,7 +41,7 @@ const context = {
   fetch: (...args) => globalThis.fetch(...args),
 };
 vm.createContext(context);
-vm.runInContext(`${source}\nglobalThis.__workerForTest = __worker; globalThis.__authClassForTest = QafAuth;`, context, { timeout: 5000 });
+vm.runInContext(`${source}\nglobalThis.__workerForTest = __worker; globalThis.__authClassForTest = QafAuth; globalThis.__userDataClassForTest = QafUserData;`, context, { timeout: 5000 });
 const worker = context.__workerForTest;
 
 async function request(path, options = {}, env = {}) {
@@ -420,4 +420,118 @@ test('root endpoint is public and gives a helpful API status response', async ()
 test('favicon request is public and does not require an authenticated session', async () => {
   const response = await request('/favicon.ico');
   assert.equal(response.status, 204);
+});
+
+
+test('Qaf retrieval outage does not force web search for an ordinary Islamic explanation', async () => {
+  let openAiBody;
+  const previousFetch = context.fetch;
+  context.fetch = async (url, options = {}) => {
+    const value = String(url);
+    if (value === 'https://api.qaf.ai/v1/search') {
+      return new Response('{}', { status: 503 });
+    }
+    if (value === 'https://api.openai.com/v1/responses') {
+      openAiBody = JSON.parse(options.body);
+      return new Response(JSON.stringify({
+        output_text: 'آية الكرسي آية عظيمة من سورة البقرة.'
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    throw new Error('Unexpected URL in latency test: ' + value);
+  };
+  try {
+    const result = await context.generateAnswer({
+      QAF_API_KEY_1: 'qaf_sk_test_key_0000000000',
+      QAF_API_BASE_URL: 'https://api.qaf.ai/v1',
+      QAF_API_MODE: 'search',
+      OPENAI_API_KEY_1: 'sk-test-openai-key'
+    }, [{ role: 'user', content: 'ما معنى آية الكرسي وما فضلها؟' }], 'تعليمات', {
+      response_length: 'medium'
+    });
+    assert.equal(result.text, 'آية الكرسي آية عظيمة من سورة البقرة.');
+    assert.equal(result.qaf_search_status, 'http_503');
+    assert.equal(openAiBody.tools, undefined);
+    assert.equal(openAiBody.reasoning.effort, 'low');
+  } finally {
+    context.fetch = previousFetch;
+  }
+});
+
+test('profile preferences persist across QafUserData instances and reject invalid avatars', async () => {
+  class FakeUserPreferencesSql {
+    constructor() { this.row = null; }
+    exec(query, ...values) {
+      if (query.includes('INSERT OR IGNORE INTO user_preferences')) {
+        if (!this.row) {
+          this.row = {
+            language: 'ar',
+            theme: 'dark',
+            response_length: 'medium',
+            custom_instructions: '',
+            haptics: 1,
+            invite_name: '',
+            invite_theme: 'midnight',
+            invite_title: 'رفيقك في المعرفة الإسلامية',
+            invite_message: 'شارك النور والمعرفة مع من تحب.',
+            mcp_servers: '[]',
+            profile_display_name: '',
+            profile_avatar_data: '',
+            updated_at: values[0]
+          };
+        }
+        return { toArray: () => [], one: () => null };
+      }
+      if (query.includes('SELECT language, theme, response_length')) {
+        const row = this.row ? { ...this.row } : {};
+        return { toArray: () => this.row ? [row] : [], one: () => row };
+      }
+      if (query.startsWith('UPDATE user_preferences SET')) {
+        const [
+          language, theme, responseLength, instructions, haptics,
+          inviteName, inviteTheme, inviteTitle, inviteMessage, servers,
+          displayName, avatarData, updatedAt
+        ] = values;
+        Object.assign(this.row, {
+          language, theme, response_length: responseLength,
+          custom_instructions: instructions, haptics,
+          invite_name: inviteName, invite_theme: inviteTheme,
+          invite_title: inviteTitle, invite_message: inviteMessage,
+          mcp_servers: servers, profile_display_name: displayName,
+          profile_avatar_data: avatarData, updated_at: updatedAt
+        });
+        return { toArray: () => [], one: () => null };
+      }
+      return { toArray: () => [], one: () => null };
+    }
+  }
+
+  const sql = new FakeUserPreferencesSql();
+  const ctx = {
+    storage: { sql },
+    blockConcurrencyWhile: (callback) => Promise.resolve().then(callback)
+  };
+  const firstSession = new context.__userDataClassForTest(ctx, {});
+  await firstSession.ready;
+  const avatar = Buffer.from('valid-image-payload').toString('base64');
+  const saved = firstSession.updatePreferences({
+    profile_display_name: 'محمد اختبار',
+    profile_avatar_data: avatar
+  });
+  assert.equal(saved.profile_display_name, 'محمد اختبار');
+  assert.equal(saved.profile_avatar_data, avatar);
+
+  const afterRestart = new context.__userDataClassForTest(ctx, {});
+  await afterRestart.ready;
+  const restored = afterRestart.getPreferences();
+  assert.equal(restored.profile_display_name, 'محمد اختبار');
+  assert.equal(restored.profile_avatar_data, avatar);
+
+  assert.throws(
+    () => afterRestart.updatePreferences({
+      profile_display_name: 'اسم جديد',
+      profile_avatar_data: 'not-valid-base64!'
+    }),
+    /INVALID_PROFILE_AVATAR/
+  );
+  assert.equal(afterRestart.getPreferences().profile_display_name, 'محمد اختبار');
 });
