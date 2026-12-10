@@ -60,3 +60,54 @@ void main() {
     expect(OfflineModelService.modelSizeLabel, isNotEmpty);
   });
 }
+
+
+  group('Local model memory preflight', () {
+    const safeStats = DeviceRuntimeStats(
+      totalRamBytes: 8 * 1024 * 1024 * 1024,
+      availableRamBytes: 3 * 1024 * 1024 * 1024,
+      memoryThresholdBytes: 256 * 1024 * 1024,
+      lowMemory: false,
+      lowRamDevice: false,
+      maxHeapBytes: 2 * 1024 * 1024 * 1024,
+      totalStorageBytes: 128 * 1024 * 1024 * 1024,
+      availableStorageBytes: 32 * 1024 * 1024 * 1024,
+    );
+
+    test('allows a device with a safe RAM margin', () {
+      expect(
+        OfflineModelService.instance.localModelMemoryError(safeStats),
+        isNull,
+      );
+    });
+
+    test('rejects a low-memory device before creating the native engine', () {
+      const lowStats = DeviceRuntimeStats(
+        totalRamBytes: 3 * 1024 * 1024 * 1024,
+        availableRamBytes: 700 * 1024 * 1024,
+        memoryThresholdBytes: 300 * 1024 * 1024,
+        lowMemory: true,
+        lowRamDevice: true,
+        maxHeapBytes: 1024 * 1024 * 1024,
+        totalStorageBytes: 64 * 1024 * 1024 * 1024,
+        availableStorageBytes: 8 * 1024 * 1024 * 1024,
+      );
+      expect(
+        OfflineModelService.instance.localModelMemoryError(lowStats),
+        contains('ذاكرة الهاتف غير كافية'),
+      );
+    });
+
+    test('reports unavailable device metrics instead of guessing', () {
+      expect(
+        OfflineModelService.instance.localModelMemoryError(null),
+        contains('تعذر قراءة ذاكرة الجهاز'),
+      );
+    });
+  });
+
+  test('formats downloaded file sizes with binary units', () {
+    expect(formatStorageBytes(1024), '1.00 KB');
+    expect(formatStorageBytes(1024 * 1024), '1.00 MB');
+    expect(formatStorageBytes(null), 'غير متاح');
+  });
