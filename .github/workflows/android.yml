@@ -103,6 +103,22 @@ jobs:
         run: rm -f mobile/test/widget_test.dart
       - name: Apply Android label and permissions
         run: python3 scripts/configure_android.py
+      - name: Generate Android debug keystore
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US" \
+              -noprompt
+          fi
+          chmod 600 "$HOME/.android/debug.keystore"
       - name: Print Android signing fingerprints
         working-directory: mobile/android
         run: ./gradlew signingReport | tee "$GITHUB_WORKSPACE/android-signing-report.txt"
