@@ -4,12 +4,12 @@ import 'package:url_launcher/url_launcher.dart';
 import 'api_client.dart';
 import 'chat_page.dart';
 
-const Color appBlack = Color(0xFF101114);
-const Color appPanel = Color(0xFF1B1D22);
-const Color appPanel2 = Color(0xFF24272E);
-const Color appMuted = Color(0xFF9DA2AB);
-const Color appBlue = Color(0xFFB8D2FF);
-const Color appLine = Color(0xFF30343C);
+const Color appBlack = Color(0xFF050505);
+const Color appPanel = Color(0xFF121212);
+const Color appPanel2 = Color(0xFF1D1D1D);
+const Color appMuted = Color(0xFFA1A1A1);
+const Color appBlue = Color(0xFFFFFFFF);
+const Color appLine = Color(0xFF2B2B2B);
 final ValueNotifier<ThemeMode> appThemeMode = ValueNotifier(ThemeMode.dark);
 
 void main() {
@@ -80,50 +80,101 @@ Future<Map<String, dynamic>> _authenticateWithGoogle(
 class MuslimApp extends StatelessWidget {
   const MuslimApp({super.key});
 
-  ThemeData _theme(Brightness brightness) {
-    final dark = brightness == Brightness.dark;
-    final base = ThemeData(useMaterial3: true, brightness: brightness);
-    final surface = dark ? appPanel : const Color(0xFFF1F3F7);
-    final background = dark ? appBlack : const Color(0xFFF8F9FC);
+  ThemeData _theme() {
+    const foreground = Color(0xFFF7F7F7);
+    final base = ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.dark,
+      fontFamily: 'sans-serif',
+    );
+    final colors = base.colorScheme.copyWith(
+      primary: Colors.white,
+      onPrimary: appBlack,
+      secondary: Colors.white,
+      onSecondary: appBlack,
+      surface: appPanel,
+      onSurface: foreground,
+      outline: appLine,
+    );
     return base.copyWith(
-      scaffoldBackgroundColor: background,
-      colorScheme: base.colorScheme.copyWith(
-        primary: dark ? appBlue : const Color(0xFF315C99),
-        surface: surface,
-        onSurface: dark ? const Color(0xFFF5F6F8) : const Color(0xFF17191E),
-      ),
+      colorScheme: colors,
+      scaffoldBackgroundColor: appBlack,
+      canvasColor: appBlack,
       textTheme: base.textTheme.apply(
         fontFamily: 'sans-serif',
-        bodyColor: dark ? const Color(0xFFF5F6F8) : const Color(0xFF17191E),
-        displayColor: dark ? Colors.white : const Color(0xFF17191E),
+        bodyColor: foreground,
+        displayColor: Colors.white,
       ).copyWith(
+        displayLarge: base.textTheme.displayLarge?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -0.8),
+        headlineLarge: base.textTheme.headlineLarge?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -0.5),
+        headlineMedium: base.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800),
         titleLarge: base.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
         titleMedium: base.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
         bodyLarge: base.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w600, height: 1.55),
         bodyMedium: base.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500, height: 1.5),
       ),
-      appBarTheme: AppBarTheme(
-        backgroundColor: background,
+      appBarTheme: const AppBarTheme(
+        backgroundColor: appBlack,
+        foregroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         centerTitle: true,
-        titleTextStyle: TextStyle(color: dark ? Colors.white : Colors.black87, fontSize: 18, fontWeight: FontWeight.w800),
+        titleTextStyle: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: surface,
-        hintStyle: const TextStyle(color: appMuted, fontWeight: FontWeight.w500),
+        fillColor: appPanel,
+        hintStyle: const TextStyle(color: appMuted, fontWeight: FontWeight.w600),
         labelStyle: const TextStyle(fontWeight: FontWeight.w700),
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none),
-        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none),
-        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide(color: dark ? appBlue : const Color(0xFF315C99), width: 1.3)),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 17, vertical: 16),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
+        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: const BorderSide(color: Colors.white, width: 1.2)),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
       ),
-      cardTheme: CardThemeData(color: surface, elevation: 0, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22))),
-      dividerColor: dark ? appLine : const Color(0xFFE0E3E9),
+      cardTheme: CardThemeData(
+        color: appPanel,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: const BorderSide(color: appLine, width: 0.7),
+        ),
+      ),
+      chipTheme: base.chipTheme.copyWith(
+        backgroundColor: appPanel,
+        selectedColor: appPanel2,
+        side: const BorderSide(color: appLine),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
+        labelStyle: const TextStyle(color: foreground, fontWeight: FontWeight.w700),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: Colors.white,
+          foregroundColor: appBlack,
+          minimumSize: const Size(48, 50),
+          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: Colors.white,
+          side: const BorderSide(color: appLine),
+          minimumSize: const Size(46, 48),
+          textStyle: const TextStyle(fontWeight: FontWeight.w700),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        ),
+      ),
+      dividerColor: appLine,
+      textSelectionTheme: const TextSelectionThemeData(
+        cursorColor: Colors.white,
+        selectionColor: Color(0x55FFFFFF),
+        selectionHandleColor: Colors.white,
+      ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        backgroundColor: appPanel2,
+        contentTextStyle: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       ),
     );
   }
@@ -134,9 +185,9 @@ class MuslimApp extends StatelessWidget {
         builder: (context, mode, _) => MaterialApp(
           debugShowCheckedModeBanner: false,
           title: 'مسلم | م',
-          theme: _theme(Brightness.light),
-          darkTheme: _theme(Brightness.dark),
-          themeMode: mode,
+          theme: _theme(),
+          darkTheme: _theme(),
+          themeMode: ThemeMode.dark,
           home: const AuthGate(),
         ),
       );
@@ -217,11 +268,8 @@ class _AuthGateState extends State<AuthGate> {
   }
 
   void _applyTheme(String value) {
-    appThemeMode.value = switch (value) {
-      'light' => ThemeMode.light,
-      'system' => ThemeMode.system,
-      _ => ThemeMode.dark,
-    };
+    // The product ships with one deliberate monochrome appearance.
+    appThemeMode.value = ThemeMode.dark;
   }
 
   void _signedIn() {

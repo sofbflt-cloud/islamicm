@@ -121,6 +121,7 @@ class ApiClient {
 
   Future<Map<String, dynamic>> me() => request('/api/me', auth: true);
   Future<Map<String, dynamic>> config() => request('/api/config', auth: true);
+  Future<Map<String, dynamic>> aiDiagnostics() => request('/api/diagnostics/ai', auth: true);
   Future<Map<String, dynamic>> sources() => request('/api/sources', auth: true);
 
   Future<Map<String, dynamic>> chat(
