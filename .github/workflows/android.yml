@@ -84,6 +84,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Restore stable Android debug keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: muslim-android-debug-keystore-v1
       - name: Generate Android debug keystore
         run: |
           mkdir -p "$HOME/.android"
