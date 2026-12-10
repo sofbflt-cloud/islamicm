@@ -53,6 +53,7 @@ Qaf is a retrieval service, not an OpenAI-compatible chat model. The Worker send
 - `POST /api/auth/logout`, `DELETE /api/auth/account`
 - `GET /api/me`, `/api/config`, `/api/sources`
 - `GET /api/diagnostics/ai` — authenticated, runs small connection tests for OpenAI, Qaf, and Workers AI without exposing credentials.
+- `GET /api/diagnostics/ai` — authenticated, runs small connection tests for OpenAI, Qaf, and Workers AI without exposing credentials.
 - `PATCH /api/preferences`
 - `POST /api/chat`
 - `GET /api/conversations`, `GET|DELETE /api/conversations/:uuid`, `DELETE /api/history`
